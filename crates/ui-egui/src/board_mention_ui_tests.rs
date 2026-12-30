@@ -259,20 +259,3 @@ fn the_arrows_give_the_keyboard_to_the_name_they_reach_and_typing_goes_on() {
     assert_eq!(text(&u, t).mentions().len(), 1, "Enter took the name");
     assert_eq!(u.ctx.memory(|m| m.focused()), canvas, "the canvas has the keyboard back");
 }
-
-#[test]
-fn a_peer_renamed_while_the_picker_is_open_is_offered_by_the_new_name() {
-    let (mut h, _) = crate::live_tests::Harness::new();
-    h.app.session.execute("file.newBoard", &json!({})).unwrap();
-    h.joined();
-    h.sync();
-    let s = &mut h.app.session;
-    let t = NodeId(s.execute("board.sticky", &json!({"x": 0, "y": 0, "text": ""})).unwrap()["text"].as_u64().unwrap());
-    figcraft_engine::textedit::begin(s, t, Some(0), false).unwrap();
-    figcraft_engine::textedit::insert(s, "@ha").unwrap();
-    h.frames(2);
-    assert_eq!(h.app.ui.board_mention.names(), ["Hana"], "the person in the live session");
-    h.app.session.live_mut().unwrap().peers.get_mut(&1).unwrap().name = "Hanako".into();
-    h.frames(2);
-    assert_eq!(h.app.ui.board_mention.names(), ["Hanako"]);
-}

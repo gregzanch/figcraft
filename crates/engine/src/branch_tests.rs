@@ -1,14 +1,13 @@
 //! Branches through commands: create, edit on both sides, review, resolve, merge as one undo step,
 //! update from main, archive, saving with the file, and a fuzz test over random real commands.
 
-use figcraft_collab::merge::{Key, Side, plan};
-use figcraft_collab::sim::Rng;
-use figcraft_collab::{Change, DocProp, Mode, Prop, Replica, Target};
 use figcraft_doc::{Document, NodeId, NodeKind};
+use figcraft_merge::merge::{Key, Side, plan};
+use figcraft_merge::{Change, DocProp, Mode, Prop, Replica, Target};
 use serde_json::{Value, json};
 
 use crate::Session;
-use crate::collab_tests::{base, random_command};
+use crate::change_tests::{Rng, base, random_command};
 
 fn ok(s: &mut Session, cmd: &str, p: Value) -> Value {
     s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd} {p}: {e}"))
@@ -318,12 +317,12 @@ fn shows(changes: &[Change], doc: &Document) -> Result<(), String> {
         let ok = match c {
             Change::Create { id, .. } => doc.contains(*id),
             Change::Delete { id } => !doc.contains(*id),
-            Change::Set { prop: figcraft_collab::Prop::Position, .. } => true,
+            Change::Set { prop: figcraft_merge::Prop::Position, .. } => true,
             Change::Set { id, prop, value } => r.value(&Target::Node(*id, *prop)).ok().flatten().as_ref() == Some(value),
             Change::SetDoc { prop: DocProp::StyleOrder | DocProp::CommentOrder | DocProp::CollectionOrder | DocProp::VariableOrder, .. } => true,
             Change::SetDoc { prop, value } => r.value(&Target::Doc(*prop)).ok().flatten().as_ref() == Some(value),
             Change::Put { entry, value } => r.value(&Target::Entry(entry.clone())).ok().flatten().as_ref() == Some(value),
-            Change::Remove { entry: figcraft_collab::Entry::Image(_) } => true,
+            Change::Remove { entry: figcraft_merge::Entry::Image(_) } => true,
             Change::Remove { entry } => r.value(&Target::Entry(entry.clone())).ok().flatten().is_none(),
         };
         if !ok {
@@ -397,7 +396,7 @@ fn random_edits_on_both_sides_merge() {
         lists += list_writes(&p.branch).intersection(&list_writes(&p.main)).filter(|k| !p.conflicts.iter().any(|c| c.key == **k)).count();
         if p.conflicts.is_empty() {
             disjoint += 1;
-            let none = |_: &figcraft_collab::merge::Key| None;
+            let none = |_: &figcraft_merge::merge::Key| None;
             let (into_main, _) = p.merge(&m, Side::Branch, &none).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
             let (into_branch, _) = p.merge(&b, Side::Main, &none).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
             // Values both sides work out for themselves (sizes and places auto layout gives) stay
@@ -441,12 +440,10 @@ fn library_edits_on_a_branch_publish_from_main_after_the_merge() {
     let id = ok(&mut s, "branch.create", json!({"name": "Rename"}))["id"].as_str().unwrap().to_string();
     ok(&mut s, "object.rename", json!({"ids": [chip], "name": "Pill"}));
     let published = s.doc().unwrap().published.clone();
-    // Both entry points refuse before making a version or reaching a server.
-    for (cmd, p) in [("library.publish", json!({})), ("library.publishToServer", json!({"server": "https://example.invalid/?key=k"}))] {
-        let err = s.execute(cmd, &p).unwrap_err();
-        assert!(matches!(err, crate::EngineError::Disabled(_, _)) && err.to_string().contains("merge"), "{cmd}: {err}");
-        assert_eq!(s.doc().unwrap().published, published, "{cmd} made no version");
-    }
+    // Refused before making a version.
+    let err = s.execute("library.publish", &json!({})).unwrap_err();
+    assert!(matches!(err, crate::EngineError::Disabled(_, _)) && err.to_string().contains("merge"), "{err}");
+    assert_eq!(s.doc().unwrap().published, published, "it made no version");
     ok(&mut s, "branch.merge", json!({"id": id}));
     let out = ok(&mut s, "library.publish", json!({}));
     assert!(out["version"].as_u64() > first, "{out}");

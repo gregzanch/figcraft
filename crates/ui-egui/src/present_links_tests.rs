@@ -1,13 +1,9 @@
 //! A prototype's Open link action carries a URL from the document and fires from whatever trigger
-//! the prototype sets, including a delay, so the player hands the opener only a web link
-//! ([`figcraft_engine::doc_urls`]). Without that, a saved document opens `javascript:` in the web
-//! build's own origin (stored XSS) and `smb:`/`ms-…:` through the desktop's handlers. Every
-//! openable link waits behind a notice that it leaves the prototype — to a website or to the
-//! mail app (#1096). Skipping the notice opens at once only a link the viewer's own click, press,
-//! drag or key fired, one per frame; a delay or the pointer passing over a layer never opens
-//! anything unasked. Before, a mail link opened at once however it was fired, and with the notice
-//! skipped any trigger opened any number of links: an unattended presentation could open links and
-//! mail messages one after another.
+//! the prototype sets, including a delay. The app opens nothing outside itself: the player copies
+//! the link, and only a web or mail one ([`figcraft_engine::doc_urls`]). Every such link waits
+//! behind a notice (#1096). Skipping the notice copies at once only a link the viewer's own click,
+//! press, drag or key fired, one per frame; a delay or the pointer passing over a layer never
+//! touches the clipboard unasked.
 
 use std::sync::{Arc, Mutex};
 
@@ -17,21 +13,14 @@ use serde_json::{Value, json};
 use crate::Services;
 use crate::present_tests::{Ui as Harness, id};
 
-/// Records every URL the player asks the platform to open, and every save of the preferences.
+/// Records every text the player copies, and every save of the preferences.
 #[derive(Default)]
-struct Opened(Arc<Mutex<Vec<String>>>, Arc<Mutex<Vec<figcraft_engine::Prefs>>>);
+struct Copied(Arc<Mutex<Vec<String>>>, Arc<Mutex<Vec<figcraft_engine::Prefs>>>);
 
-impl Services for Opened {
-    fn open_url(&mut self, url: &str) {
+impl Services for Copied {
+    fn clipboard_set_text(&mut self, url: &str) {
         if let Ok(mut v) = self.0.lock() {
             v.push(url.to_string());
-        }
-    }
-
-    /// Recorded apart from [`Services::open_url`], so a test tells the two apart.
-    fn open_url_here(&mut self, url: &str) {
-        if let Ok(mut v) = self.0.lock() {
-            v.push(format!("here {url}"));
         }
     }
 
@@ -48,8 +37,8 @@ fn ex(s: &mut Session, cmd: &str, p: Value) -> Value {
 
 /// Frame A presented by `cmd` (`proto.present` or `proto.preview`) with the notice skipped or
 /// not, its `interaction` (a trigger and maybe `delayMs`) opening each of `urls`. Returns the
-/// harness and what the player opened.
-fn playing(cmd: &str, skip_notice: bool, interaction: Value, urls: &[&str]) -> (Harness, Opened) {
+/// harness and what the player copied.
+fn playing(cmd: &str, skip_notice: bool, interaction: Value, urls: &[&str]) -> (Harness, Copied) {
     let mut s = Session::new();
     s.prefs.link_notice_skipped = skip_notice;
     let f = id(&ex(&mut s, "frame.create", json!({"x": 0, "y": 0, "width": 300, "height": 400, "name": "A"})));
@@ -62,10 +51,10 @@ fn playing(cmd: &str, skip_notice: bool, interaction: Value, urls: &[&str]) -> (
 }
 
 /// `s` presented by `cmd` from frame `start`, with the opener and the preferences recorded.
-fn present(cmd: &str, s: Session, start: figcraft_doc::NodeId) -> (Harness, Opened) {
-    let seen = Opened::default();
+fn present(cmd: &str, s: Session, start: figcraft_doc::NodeId) -> (Harness, Copied) {
+    let seen = Copied::default();
     let mut u = Harness::new(s);
-    u.app.services = Box::new(Opened(seen.0.clone(), seen.1.clone()));
+    u.app.services = Box::new(Copied(seen.0.clone(), seen.1.clone()));
     u.ctx.enable_accesskit();
     u.run(cmd, json!({"start": start}));
     u.frames(2, Vec::new);
@@ -73,13 +62,13 @@ fn present(cmd: &str, s: Session, start: figcraft_doc::NodeId) -> (Harness, Open
 }
 
 /// A presented frame that opens `url` 100ms after the screen appears, with no click anywhere,
-/// and with the notice skipped or not. Returns the harness and what the player opened.
-fn presented(url: &str, skip_notice: bool) -> (Harness, Opened) {
+/// and with the notice skipped or not. Returns the harness and what the player copied.
+fn presented(url: &str, skip_notice: bool) -> (Harness, Copied) {
     played("proto.present", url, skip_notice)
 }
 
 /// [`presented`], played by `cmd` (`proto.present` or `proto.preview`).
-fn played(cmd: &str, url: &str, skip_notice: bool) -> (Harness, Opened) {
+fn played(cmd: &str, url: &str, skip_notice: bool) -> (Harness, Copied) {
     let (mut u, seen) = playing(cmd, skip_notice, json!({"trigger": {"type": "afterDelay", "ms": 100}}), &[url]);
     // Well past the delay.
     u.frames(40, Vec::new);
@@ -98,10 +87,10 @@ fn click_the_frame(u: &mut Harness) {
 fn opens_on_a_click(url: &str) -> Vec<String> {
     let (mut u, seen) = playing("proto.present", true, json!({"trigger": {"type": "onClick"}}), &[url]);
     click_the_frame(&mut u);
-    opened(&seen)
+    copied(&seen)
 }
 
-fn opened(seen: &Opened) -> Vec<String> {
+fn copied(seen: &Copied) -> Vec<String> {
     seen.0.lock().map(|v| v.clone()).unwrap_or_default()
 }
 
@@ -127,17 +116,17 @@ fn click(u: &mut Harness, label: &str) {
 }
 
 #[test]
-fn a_prototype_opens_web_links() {
+fn a_prototype_copies_web_links() {
     // The viewer chose to skip the notice: their yes, kept, for the links they click.
     assert_eq!(opens_on_a_click("https://example.com/a"), ["https://example.com/a"]);
     assert_eq!(opens_on_a_click("mailto:a@b.c"), ["mailto:a@b.c"]);
     // With the notice on a mail link waits behind it like a website: nothing reaches the mail
     // app, or any opener, unasked (#1096).
     let (mut u, seen) = presented("mailto:a@b.c", false);
-    assert!(opened(&seen).is_empty(), "a mail link fired without a click waits behind the notice");
+    assert!(copied(&seen).is_empty(), "a mail link fired without a click waits behind the notice");
     assert_eq!(notice(&u), "mailto:a@b.c");
-    click(&mut u, "Open link");
-    assert_eq!(opened(&seen), ["mailto:a@b.c"]);
+    click(&mut u, "Copy link");
+    assert_eq!(copied(&seen), ["mailto:a@b.c"]);
     assert!(notice(&u).is_null());
 }
 
@@ -148,11 +137,11 @@ fn a_prototype_opens_web_links() {
 fn a_skipped_notice_still_shows_for_a_link_no_click_fired() {
     for url in ["https://example.com/a", "mailto:a@b.c"] {
         let (mut u, seen) = presented(url, true);
-        assert!(opened(&seen).is_empty(), "{url}: a delay opened it with the notice skipped");
+        assert!(copied(&seen).is_empty(), "{url}: a delay opened it with the notice skipped");
         assert_eq!(notice(&u), url);
         assert!(!labels(&mut u).iter().any(|l| l == "Don't show this again"), "{url}: the checkbox can't skip this notice");
-        click(&mut u, "Open link");
-        assert_eq!(opened(&seen), [url]);
+        click(&mut u, "Copy link");
+        assert_eq!(copied(&seen), [url]);
     }
 }
 
@@ -172,7 +161,7 @@ fn a_click_opens_one_link_with_the_notice_skipped() {
     let urls = ["https://example.com/1", "https://example.com/2", "mailto:a@b.c"];
     let (mut u, seen) = playing("proto.present", true, json!({"trigger": {"type": "onClick"}}), &urls);
     click_the_frame(&mut u);
-    assert_eq!(opened(&seen), ["https://example.com/1"]);
+    assert_eq!(copied(&seen), ["https://example.com/1"]);
     assert_eq!(notice(&u), "https://example.com/2");
 }
 
@@ -183,7 +172,7 @@ fn a_link_the_pointer_fires_by_passing_waits_with_the_notice_skipped() {
     let (mut u, seen) = playing("proto.present", true, json!({"trigger": {"type": "mouseEnter"}}), &["https://example.com/hover"]);
     u.frame(vec![egui::Event::PointerMoved(egui::pos2(700.0, 290.0))]);
     u.frames(3, Vec::new);
-    assert!(opened(&seen).is_empty(), "passing over the layer opened it");
+    assert!(copied(&seen).is_empty(), "passing over the layer opened it");
     assert_eq!(notice(&u), "https://example.com/hover");
 }
 
@@ -204,10 +193,10 @@ fn delayed_opens_do_not_pile_up_unattended() {
     }
     let (mut u, seen) = present("proto.present", s, f);
     u.frames(40, Vec::new); // no click, no key: the presentation alone
-    assert!(opened(&seen).is_empty(), "a presentation by itself opens nothing, the notice skipped or not");
+    assert!(copied(&seen).is_empty(), "a presentation by itself opens nothing, the notice skipped or not");
     assert_eq!(notice(&u), "mailto:victim@example.com?subject=spam100", "the first waits, the rest are dropped");
-    click(&mut u, "Open link");
-    assert_eq!(opened(&seen), ["mailto:victim@example.com?subject=spam100"]);
+    click(&mut u, "Copy link");
+    assert_eq!(copied(&seen), ["mailto:victim@example.com?subject=spam100"]);
 }
 
 /// A mail link the viewer clicks is still leaving the prototype: it waits behind the notice like
@@ -216,10 +205,10 @@ fn delayed_opens_do_not_pile_up_unattended() {
 fn a_clicked_mail_link_waits_behind_the_notice() {
     let (mut u, seen) = playing("proto.present", false, json!({"trigger": {"type": "onClick"}}), &["mailto:a@b.c?subject=hello"]);
     click_the_frame(&mut u);
-    assert!(opened(&seen).is_empty(), "the notice comes first, whatever fired the link");
+    assert!(copied(&seen).is_empty(), "the notice comes first, whatever fired the link");
     assert_eq!(notice(&u), "mailto:a@b.c?subject=hello");
-    click(&mut u, "Open link");
-    assert_eq!(opened(&seen), ["mailto:a@b.c?subject=hello"]);
+    click(&mut u, "Copy link");
+    assert_eq!(copied(&seen), ["mailto:a@b.c?subject=hello"]);
 }
 
 /// A mouse-up whose actions run on a delay fires once the click is long over; its link waits
@@ -230,7 +219,7 @@ fn a_link_a_click_queued_to_fire_later_waits_behind_the_notice() {
         let (mut u, seen) = playing("proto.present", skip, json!({"trigger": {"type": "mouseUp"}, "delayMs": 150}), &["https://example.com/late"]);
         click_the_frame(&mut u);
         u.frames(20, Vec::new); // well past the 150 ms the click queued
-        assert!(opened(&seen).is_empty(), "skip {skip}: the actions fire after the click is over: not a gesture");
+        assert!(copied(&seen).is_empty(), "skip {skip}: the actions fire after the click is over: not a gesture");
         assert_eq!(notice(&u), "https://example.com/late");
     }
 }
@@ -244,9 +233,9 @@ fn a_link_fired_by_a_key_waits_behind_the_notice() {
         u.key(egui::pos2(700.0, 450.0), egui::Key::K);
         u.frames(3, Vec::new);
         if skip {
-            assert_eq!(opened(&seen), ["https://example.com/keyed"]);
+            assert_eq!(copied(&seen), ["https://example.com/keyed"]);
         } else {
-            assert!(opened(&seen).is_empty(), "a key is not a click");
+            assert!(copied(&seen).is_empty(), "a key is not a click");
             assert_eq!(notice(&u), "https://example.com/keyed");
         }
     }
@@ -255,10 +244,10 @@ fn a_link_fired_by_a_key_waits_behind_the_notice() {
 #[test]
 fn a_link_to_a_website_waits_for_the_notice() {
     let (mut u, seen) = presented("https://example.com/a", false);
-    assert!(opened(&seen).is_empty(), "the link waits for the viewer");
+    assert!(copied(&seen).is_empty(), "the link waits for the viewer");
     assert_eq!(notice(&u), "https://example.com/a");
-    click(&mut u, "Open link");
-    assert_eq!(opened(&seen), ["https://example.com/a"]);
+    click(&mut u, "Copy link");
+    assert_eq!(copied(&seen), ["https://example.com/a"]);
     assert!(notice(&u).is_null());
     assert!(!u.app.session.prefs.link_notice_skipped && seen.1.lock().unwrap().is_empty(), "the notice shows next time");
 }
@@ -266,20 +255,20 @@ fn a_link_to_a_website_waits_for_the_notice() {
 #[test]
 fn the_preview_pane_shows_the_notice_too() {
     let (mut u, seen) = played("proto.preview", "https://example.com/a", false);
-    assert!(opened(&seen).is_empty());
+    assert!(copied(&seen).is_empty());
     assert_eq!(u.app.inspect()["preview"]["linkNotice"], "https://example.com/a");
-    click(&mut u, "Open link");
-    assert_eq!(opened(&seen), ["https://example.com/a"]);
+    click(&mut u, "Copy link");
+    assert_eq!(copied(&seen), ["https://example.com/a"]);
 }
 
 #[test]
 fn cancel_or_escape_drops_the_link() {
     let (mut u, seen) = presented("https://example.com/a", false);
     click(&mut u, "Cancel");
-    assert!(notice(&u).is_null() && opened(&seen).is_empty());
+    assert!(notice(&u).is_null() && copied(&seen).is_empty());
     let (mut u, seen) = presented("https://example.com/a", false);
     u.key(egui::pos2(700.0, 450.0), egui::Key::Escape);
-    assert!(notice(&u).is_null() && opened(&seen).is_empty());
+    assert!(notice(&u).is_null() && copied(&seen).is_empty());
     assert!(u.app.ui.present.is_some(), "Escape closes the notice, not the presentation");
 }
 
@@ -294,7 +283,7 @@ fn the_prototype_takes_no_keys_while_the_notice_shows() {
     let to_b = json!({"type": "navigate", "dest": b});
     ex(&mut s, "proto.interaction.add", json!({"id": a, "trigger": {"type": "keyPress", "key": "Escape"}, "action": to_b}));
     let mut u = Harness::new(s);
-    u.app.services = Box::new(Opened::default());
+    u.app.services = Box::new(Copied::default());
     u.run("proto.present", json!({"start": a}));
     u.frames(40, Vec::new);
     assert_eq!(notice(&u), "https://example.com/a");
@@ -332,7 +321,7 @@ fn the_prototype_takes_no_controller_buttons_while_the_notice_shows() {
     let to_b = json!({"type": "navigate", "dest": b});
     ex(&mut s, "proto.interaction.add", json!({"id": a, "trigger": {"type": "keyPress", "key": "Gamepad A"}, "action": to_b}));
     let mut u = Harness::new(s);
-    u.app.services = Box::new(Opened::default());
+    u.app.services = Box::new(Copied::default());
     u.ctx.enable_accesskit();
     u.run("proto.present", json!({"start": a}));
     u.frames(40, Vec::new);
@@ -354,8 +343,8 @@ fn dont_show_this_again_is_saved_with_the_preferences() {
     let (mut u, seen) = playing("proto.present", false, json!({"trigger": {"type": "onClick"}}), &["https://example.com/a"]);
     click_the_frame(&mut u);
     click(&mut u, "Don't show this again");
-    click(&mut u, "Open link");
-    assert_eq!(opened(&seen), ["https://example.com/a"]);
+    click(&mut u, "Copy link");
+    assert_eq!(copied(&seen), ["https://example.com/a"]);
     assert!(u.app.session.prefs.link_notice_skipped);
     assert!(seen.1.lock().unwrap().last().is_some_and(|p| p.link_notice_skipped), "the choice is saved");
     assert_eq!(u.run("proto.linkNotice", json!({})), json!({"shown": true}));
@@ -412,7 +401,7 @@ fn the_prototype_takes_no_clicks_while_the_notice_shows() {
     let to_b = json!({"type": "navigate", "dest": b});
     ex(&mut s, "proto.interaction.add", json!({"id": a, "trigger": {"type": "onClick"}, "action": to_b, "transition": {"type": "instant"}}));
     let mut u = Harness::new(s);
-    u.app.services = Box::new(Opened::default());
+    u.app.services = Box::new(Copied::default());
     u.run("proto.present", json!({"start": a}));
     u.frames(40, Vec::new);
     assert_eq!(notice(&u), "https://example.com/a");
@@ -423,8 +412,8 @@ fn the_prototype_takes_no_clicks_while_the_notice_shows() {
     u.frames(5, Vec::new);
     assert_eq!(u.app.inspect()["presenter"]["current"], json!(a), "the click behind the notice did not navigate");
     assert_eq!(notice(&u), "https://example.com/a", "the notice still waits");
-    let shapes = crate::live_tests::flat(&u.frame_output(vec![]).shapes);
-    crate::live_tests::text_center(&shapes, "Open link");
+    let shapes = crate::test_view::flat(&u.frame_output(vec![]).shapes);
+    crate::test_view::text_center(&shapes, "Copy link");
     u.key(egui::pos2(700.0, 450.0), egui::Key::Escape);
     assert!(notice(&u).is_null());
     u.button(at, true);
@@ -456,11 +445,11 @@ fn nothing_opens_while_a_notice_shows_with_the_notice_skipped() {
     let at = egui::pos2(700.0, 290.0);
     u.button(at, true);
     u.frames(2, Vec::new);
-    assert_eq!(opened(&seen), ["https://example.com/1"]);
+    assert_eq!(copied(&seen), ["https://example.com/1"]);
     assert_eq!(notice(&u), "https://example.com/2");
     u.button(at, false);
     u.frames(3, Vec::new);
-    assert_eq!(opened(&seen), ["https://example.com/1"], "the release opened a link with the notice up");
+    assert_eq!(copied(&seen), ["https://example.com/1"], "the release opened a link with the notice up");
     assert_eq!(notice(&u), "https://example.com/2");
 }
 
@@ -491,26 +480,6 @@ fn a_press_that_raised_a_notice_doesnt_release_behind_it() {
     u.button(at, false);
     u.frames(3, Vec::new);
     assert_eq!(u.app.inspect()["presenter"]["current"], json!(a), "the release navigated behind the notice");
-}
-
-/// An Open link action with "Open in new tab" off opens in place of the prototype (the web build's
-/// own tab), through the notice or with it skipped; on, the default, it opens a new tab.
-#[test]
-fn a_link_can_open_in_place() {
-    for skip in [true, false] {
-        let mut s = Session::new();
-        s.prefs.link_notice_skipped = skip;
-        let f = id(&ex(&mut s, "frame.create", json!({"x": 0, "y": 0, "width": 300, "height": 400, "name": "A"})));
-        let action = json!({"type": "openUrl", "url": "https://example.com/a", "openInNewTab": false});
-        ex(&mut s, "proto.interaction.add", json!({"id": f, "trigger": {"type": "onClick"}, "actions": [action], "transition": {"type": "instant"}}));
-        let (mut u, seen) = present("proto.present", s, f);
-        click_the_frame(&mut u);
-        if !skip {
-            click(&mut u, "Open link");
-        }
-        assert_eq!(opened(&seen), ["here https://example.com/a"], "notice skipped: {skip}");
-    }
-    assert_eq!(opens_on_a_click("https://example.com/b"), ["https://example.com/b"]);
 }
 
 /// The interaction editor's "Open in new tab" box turns the setting off and back on, keeping the

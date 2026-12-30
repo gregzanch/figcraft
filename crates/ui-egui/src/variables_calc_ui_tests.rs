@@ -11,7 +11,7 @@ use figcraft_engine::Session;
 use serde_json::json;
 
 use crate::layers_drag_tests::Ui;
-use crate::live_tests::{flat, text_center};
+use crate::test_view::{flat, text_center};
 
 /// The window open on collection Theme of colours ink (blue), paper (white) and accent (red).
 fn window() -> Ui {

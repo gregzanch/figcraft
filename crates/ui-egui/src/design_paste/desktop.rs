@@ -1,23 +1,15 @@
-use super::{FigApp, STANDARD, Value, finish, tr};
-use base64::Engine as _;
+use super::{FigApp, Value, finish, tr};
 use figcraft_doc::NodeId;
-use figcraft_engine::{
-    cmd::edit::design_images::{self, MAX_BYTES, MAX_COUNT, MAX_TOTAL},
-    file_access,
-};
 use std::{
     path::{Path, PathBuf},
     sync::mpsc::{Receiver, TryRecvError, channel},
 };
 
-const TOKEN: &str = "clipboard-image-access";
 pub(super) static CACHE_WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub(super) const CACHE: &str = "clipboard-images";
-const SETUP: &str = "To download missing fills, enter a read-only access token under Preferences → Clipboard images.";
 
 #[derive(Default)]
 pub(crate) struct State {
-    draft: String,
     pending: Option<Pending>,
     pub(super) appearances: Option<super::appearances::Pending>,
 }
@@ -31,26 +23,16 @@ struct Pending {
     window: u64,
     params: Value,
     text: String,
-    result: Receiver<Fetch>,
+    /// The saved appearances of the paste's image fills, or why there are none.
+    result: Receiver<Result<Value, &'static str>>,
 }
 
-type Fetch = (Value, Value, Option<&'static str>);
-
-pub(super) fn start(
-    app: &mut FigApp,
-    dir: Option<PathBuf>,
-    source: figcraft_engine::cmd::edit::DesignClipboardMetadata,
-    bytes: Vec<u8>,
-    params: Value,
-    text: String,
-) {
-    // A brand-new profile needs neither preflight nor a worker for ordinary vector-only paste.
-    if source.images.is_empty()
-        && dir
-            .as_ref()
-            .is_none_or(|d| !d.join(CACHE).join(&source.file).is_dir() && !d.join(TOKEN).is_file() && !super::appearances::folder(d).is_dir())
-    {
-        return finish(app, params, text, Some(SETUP));
+/// Paste the design layers in `bytes`, with the source-rendered appearances saved for their images
+/// in `dir` (read on a thread of its own).
+pub(super) fn start(app: &mut FigApp, dir: Option<PathBuf>, bytes: Vec<u8>, params: Value, text: String) {
+    // With nothing saved there is nothing to read.
+    if dir.as_ref().is_none_or(|d| !super::appearances::folder(d).is_dir()) {
+        return finish(app, params, text, None);
     }
     if app.design_paste.pending.is_some() {
         app.toast(tr("A design paste is still loading images."));
@@ -72,8 +54,7 @@ pub(super) fn start(
     };
     let ctx = app.ui_context.clone();
     let started = std::thread::Builder::new().name("clipboard-images".into()).spawn(move || {
-        let result = read_fills(dir.as_deref(), &source, &bytes);
-        let _ = send.send(result);
+        let _ = send.send(Ok(read_appearances(dir.as_deref(), &bytes)));
         if let Some(ctx) = ctx {
             ctx.request_repaint_of(crate::windows::viewport(window));
         }
@@ -101,7 +82,7 @@ pub(crate) fn poll(app: &mut FigApp) {
     let result = match p.result.try_recv() {
         Ok(r) => r,
         Err(TryRecvError::Empty) => return,
-        Err(TryRecvError::Disconnected) => (Value::Null, Value::Null, Some("The image loader stopped unexpectedly.")),
+        Err(TryRecvError::Disconnected) => Err("The image loader stopped unexpectedly."),
     };
     let Some(mut p) = app.design_paste.pending.take() else { return };
     // Never insert late layers into a different file, selection, page, or undo history. The
@@ -116,85 +97,23 @@ pub(crate) fn poll(app: &mut FigApp) {
     if crate::menus::dev_mode_refuses(app, "edit.paste") {
         return;
     }
-    if result.0.is_object() {
-        p.params["imageData"] = result.0;
-    }
-    if result.1.as_array().is_some_and(|a| !a.is_empty()) {
-        p.params["imageRenditions"] = result.1;
-    }
-    finish(app, p.params, p.text, result.2);
+    let issue = match result {
+        Ok(rows) => {
+            if rows.as_array().is_some_and(|a| !a.is_empty()) {
+                p.params["imageRenditions"] = rows;
+            }
+            None
+        }
+        Err(why) => Some(why),
+    };
+    finish(app, p.params, p.text, issue);
 }
 
-/// The source reference must match the actual encoded bytes of a local cache entry. Remote
-/// responses come from the authenticated reference map; only byte-identical originals are cached.
-fn read_fills(dir: Option<&Path>, source: &figcraft_engine::cmd::edit::DesignClipboardMetadata, bytes: &[u8]) -> Fetch {
-    let Some(Ok((mut doc, _))) = figcraft_format::fig::try_import_pasted(bytes, "Clipboard") else {
-        return (Value::Null, Value::Null, None); // The normal paste command presents the importer's error.
-    };
-    let mut missing = doc
-        .images
-        .iter()
-        .filter(|(key, v)| design_images::valid_reference(key) && figcraft_format::rest::is_missing_image(v))
-        .map(|(key, _)| key.to_owned());
-    let refs: Vec<_> = missing.by_ref().take(MAX_COUNT).collect();
-    let mut problem = missing.next().map(|_| "The paste reached its image count limit.");
-    let mut renditions = super::appearances::read(dir, &doc);
-    let cache = dir.map(|d| d.join(CACHE).join(&source.file));
-    let mut map = serde_json::Map::new();
-    let mut absent = Vec::new();
-    let mut budget = MAX_TOTAL;
-    let mut disk_left = MAX_TOTAL;
-    for key in refs {
-        if let Some(bytes) = cache.as_ref().and_then(|c| file_access::read_capped(c.join(&key), disk_left.min(MAX_BYTES) as u64).ok()) {
-            disk_left -= bytes.len();
-            if figcraft_format::fig::image_reference(&bytes) == key && design_images::readable(&bytes) {
-                budget -= bytes.len();
-                map.insert(key, Value::String(STANDARD.encode(bytes)));
-                continue;
-            }
-        }
-        absent.push(key);
-    }
-    let mut accept = |images: std::collections::BTreeMap<String, Vec<u8>>| {
-        if let Some(cache) = &cache
-            && !images.is_empty()
-        {
-            let _guard = CACHE_WRITES.lock().unwrap_or_else(|e| e.into_inner());
-            let mut room = cache_space(cache);
-            for (key, bytes) in &images {
-                if bytes.len() <= room
-                    && figcraft_format::fig::image_reference(bytes) == *key
-                    && figcraft_agent::config::write_private(&cache.join(key), bytes).is_ok()
-                {
-                    room -= bytes.len();
-                }
-            }
-        }
-        for (key, bytes) in images {
-            map.insert(key, Value::String(STANDARD.encode(bytes)));
-        }
-    };
-    let mut budget = design_images::RecoveryBudget::new(budget);
-    let (direct, direct_issue) = design_images::fetch_signed(&source.images, &absent, &mut budget);
-    absent.retain(|k| !direct.contains_key(k));
-    accept(direct);
-    let token = dir.and_then(|d| file_access::read_capped(d.join(TOKEN), 2048).ok()).and_then(|b| String::from_utf8(b).ok());
-    let token = token.as_deref().map(str::trim).filter(|t| !t.is_empty());
-    if !absent.is_empty() && budget.exhausted() {
-        problem = problem.or(Some("The paste reached its download limit."));
-    } else if !absent.is_empty() {
-        if let Some(t) = token {
-            let (images, note) = design_images::fetch(&source.file, &absent, t, &mut budget);
-            problem = problem.or(note);
-            accept(images);
-        } else {
-            problem = problem.or(direct_issue).or(Some(SETUP));
-        }
-    }
-    if let (Some(dir), Some(token)) = (dir, token) {
-        super::remote_appearances::complete(dir, source, token, &mut doc, &map, &mut renditions, &mut budget);
-    }
-    (Value::Object(map), renditions, problem)
+/// The appearances saved in `dir` for the image fills of the copied layers in `bytes`.
+fn read_appearances(dir: Option<&Path>, bytes: &[u8]) -> Value {
+    // The normal paste command presents the importer's error.
+    let Some(Ok((doc, _))) = figcraft_format::fig::try_import_pasted(bytes, "Clipboard") else { return Value::Null };
+    super::appearances::read(dir, &doc)
 }
 
 /// Stop adding cache files at 512 MiB. The paste itself still receives all of its images.
@@ -220,43 +139,11 @@ pub(super) fn cache_space(file_folder: &Path) -> usize {
     room
 }
 
+/// Preferences' controls for the pixels of pasted image fills, where the app has a folder for them.
 pub(crate) fn preferences(app: &mut FigApp, ui: &mut egui::Ui) {
-    let Some(dir) = app.services.design_image_dir() else { return };
-    let path = dir.join(TOKEN);
-    ui.collapsing(tr("Clipboard images"), |ui| {
-        super::appearances::controls(app, ui);
-        let saved = path.is_file();
-        ui.label(tr("Pasted layers normally include links to their images. A Figma personal access token with file_content:read permission can recover expired links and fetch source-rendered appearances for adjusted image fills. FigCraft stores the token in your private settings folder."));
-        if ui.button(tr("Access token instructions")).clicked() {
-            app.services.open_url("https://developers.figma.com/docs/rest-api/authentication/#personal-access-tokens");
-        }
-        let label = tr("Read-only access token");
-        let label_id = ui.label(label).id;
-        // The saved credential is never loaded into the widget or exposed to the control channel.
-        let field = egui::TextEdit::singleline(&mut app.design_paste.draft).password(true).char_limit(2048);
-        ui.add_enabled(!app.control_synthetic, field).labelled_by(label_id);
-        ui.horizontal(|ui| {
-            if ui.add_enabled(!app.control_synthetic && !app.design_paste.draft.trim().is_empty(), egui::Button::new(tr("Save token"))).clicked() {
-                let token = app.design_paste.draft.trim();
-                if token.bytes().any(|b| !b.is_ascii_graphic()) {
-                    app.toast(tr("The access token contains invalid characters."));
-                } else if figcraft_agent::config::write_private(&path, token.as_bytes()).is_ok() {
-                    app.design_paste.draft.clear();
-                    app.toast(tr("Clipboard image access saved."));
-                } else {
-                    app.toast(tr("The access token could not be saved in the settings folder."));
-                }
-            }
-            if saved && ui.add_enabled(!app.control_synthetic, egui::Button::new(tr("Remove token"))).clicked() {
-                if std::fs::remove_file(&path).is_ok() {
-                    app.design_paste.draft.clear();
-                    app.toast(tr("Clipboard image access removed."));
-                } else {
-                    app.toast(tr("The saved token could not be removed."));
-                }
-            }
-        });
-    });
+    if app.services.design_image_dir().is_some() {
+        ui.collapsing(tr("Clipboard images"), |ui| super::appearances::controls(app, ui));
+    }
 }
 
 #[cfg(test)]
@@ -292,7 +179,7 @@ mod tests {
                 app.session.execute("edit.undo", &json!({})).unwrap();
             }
             let count = app.session.doc().unwrap().nodes().count();
-            send.send((Value::Null, Value::Null, None)).unwrap();
+            send.send(Ok(Value::Null)).unwrap();
             if gesture {
                 app.session.begin_interaction("Resize").unwrap();
                 poll(&mut app);

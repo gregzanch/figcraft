@@ -1,56 +1,34 @@
-//! The command line: `figcraft [--control <port>] [--fresh] [--automation-read-root <dir>]…
-//! [--automation-write-root <dir>]… [--automation-allow-server <url>]… [files…]
-//! [figcraft://join?…]`. `--fresh` starts without reopening the windows and tabs from last time. An invite link (what the system passes when a `figcraft://` link is
-//! opened) joins that session once the window is up; everything else that isn't a flag is a file
-//! to open, as a path or a `file://` URL (the Linux desktop entry passes URLs, `%U`, so that it can
-//! also hand over invite links). Any other `--flag` is unknown and stops the app at startup (#836):
-//! a mistyped root flag must never leave the app running unconfined. After a bare `--`, every
-//! argument is a file.
+//! The command line: `figcraft [--fresh] [--automation-read-root <dir>]… [--automation-write-root
+//! <dir>]… [files…]`. `--fresh` starts without reopening the windows and tabs from last time.
+//! Everything that isn't a flag is a file to open, as a path or a `file://` URL (the Linux desktop
+//! entry passes URLs, `%U`). Any other `--flag` is unknown and stops the app at startup (#836): a
+//! mistyped root flag must never leave the app running unconfined. After a bare `--`, every argument
+//! is a file.
 
 /// What the app was started with.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Args {
-    /// `--control <port>` (or `--control=<port>`): the JSON-lines control server.
-    pub control: Option<u16>,
     /// `--fresh`: start without restoring the last session.
     pub fresh: bool,
     pub files: Vec<String>,
-    /// The last invite link given.
-    pub join: Option<String>,
     /// `--automation-read-root <dir>` / `--automation-write-root <dir>` (each repeatable; `=` works
     /// too): the folders the app's file access is confined to. A flag without a value gives `""`,
     /// which is refused at startup.
     pub read_roots: Vec<String>,
     pub write_roots: Vec<String>,
-    /// `--automation-allow-server <url>` (repeatable): the servers the confined app may still reach.
-    pub allow_servers: Vec<String>,
     /// `--flags` the app doesn't know, as given.
     pub unknown: Vec<String>,
 }
 
 impl Args {
     /// The roots the app is confined to, `None` without root flags. A root that isn't an existing
-    /// folder, an allowed server that isn't a plain ws:// or wss:// address, or an allowed server
-    /// without roots (there is nothing to let it through) stops the app.
+    /// folder stops the app.
     pub fn roots(&self) -> Result<Option<figcraft_engine::file_access::Roots>, String> {
         if self.read_roots.is_empty() && self.write_roots.is_empty() {
-            return match self.allow_servers.is_empty() {
-                true => Ok(None),
-                false => Err("--automation-allow-server only applies with --automation-read-root or --automation-write-root".into()),
-            };
+            return Ok(None);
         }
-        let servers = self
-            .allow_servers
-            .iter()
-            .map(|s| figcraft_collab_net::Endpoint::allowlisted(s).map_err(|why| format!("--automation-allow-server {why}")))
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Some(figcraft_engine::file_access::Roots::new(&self.read_roots, &self.write_roots)?.with_allowed_servers(servers)))
+        figcraft_engine::file_access::Roots::new(&self.read_roots, &self.write_roots).map(Some)
     }
-}
-
-/// An invite link rather than a file (`figcraft:` links, in any case).
-pub fn is_invite(arg: &str) -> bool {
-    arg.get(..9).is_some_and(|s| s.eq_ignore_ascii_case("figcraft:"))
 }
 
 /// The path a local `file://` URL names (`%XX` escapes decoded); `None` for anything else.
@@ -92,17 +70,12 @@ pub fn parse(args: &[String]) -> Args {
         let values = match flag {
             "--automation-read-root" => Some(&mut out.read_roots),
             "--automation-write-root" => Some(&mut out.write_roots),
-            "--automation-allow-server" => Some(&mut out.allow_servers),
             _ => None,
         };
         if let Some(values) = values {
             values.push(inline.or_else(|| it.next().cloned()).unwrap_or_default());
-        } else if flag == "--control" {
-            out.control = inline.or_else(|| it.next().cloned()).and_then(|p| p.parse().ok());
         } else if a == "--fresh" {
             out.fresh = true;
-        } else if is_invite(a) {
-            out.join = Some(a.clone());
         } else if let Some(path) = file_url_path(a) {
             out.files.push(path);
         } else if a.starts_with("--") {

@@ -124,8 +124,8 @@ const ID_LIST_KEYS: [&str; 4] = ["ids", "targets", "marked", "closeGaps"];
 /// well start with `$`), or `selection.*`'s paint slots.
 fn names_something_else(cmd: &str, key: &str) -> bool {
     let is = |prefixes: &[&str]| prefixes.iter().any(|p| cmd.starts_with(p));
-    // Their `id` is a layer's, unlike the rest of `collab.*` and `library.*`.
-    if matches!(cmd, "collab.embedCode" | "library.applyStyle" | "library.bindVariable" | "library.setVariableMode") {
+    // Their `id` is a layer's, unlike the rest of `library.*`.
+    if matches!(cmd, "library.applyStyle" | "library.bindVariable" | "library.setVariableMode") {
         return false;
     }
     match key {
@@ -133,7 +133,6 @@ fn names_something_else(cmd: &str, key: &str) -> bool {
             "annotation.editCategory",
             "annotation.removeCategory",
             "branch.",
-            "collab.",
             "comment.",
             "library.",
             "motion.audio",

@@ -670,51 +670,6 @@ fn a_gesture_under_way_keeps_text_fitted_to_a_changed_stand_in() {
     assert_eq!(width(&s, id), before);
 }
 
-/// A live document only viewed here: the stand-in still changes what draws and is listed, the
-/// document's layers keep the boxes its session has, and nothing is sent to the session.
-#[test]
-fn a_stand_in_leaves_a_live_document_only_viewed_here_as_its_session_has_it() {
-    use crate::live::{Access, Event, Role, VIEW_ONLY};
-    use crate::live_tests::{info, push, serve_as, session};
-    let (mut s, script) = session();
-    let target = stand_in_fonts(&mut s, "FigCraft View Only");
-    let missing_family = "FigCraft Missing View Only";
-    // The shared file: text in the missing family, measured in the default face.
-    let (doc, id) = {
-        let mut host = Session::new();
-        let id = text(&mut host, missing_family);
-        host.execute("text.refit", &json!({})).unwrap();
-        (host.doc().unwrap().clone(), id)
-    };
-    s.execute("collab.join", &json!({"link": "figcraft://join?host=a:1&file=f&token=t"})).unwrap();
-    let (_server, me, welcome) = serve_as(&doc, Access::View);
-    let mut i = info(Role::Guest, me);
-    i.access = Access::View;
-    push(&script, vec![Event::Welcome { info: i, peers: vec![] }, welcome]);
-    s.live_poll();
-    assert_eq!(s.active_read_only(), Some(VIEW_ONLY));
-    let before = s.doc().unwrap().clone();
-    let shown_in = |s: &mut Session| {
-        let r = s.execute("text.missingFonts", &json!({})).unwrap();
-        r["families"].as_array().unwrap().iter().find(|f| f["family"] == missing_family).map(|f| f["shownIn"].clone())
-    };
-    script.lock().unwrap().msgs.clear();
-
-    let r = s.execute("text.standIn", &json!({"family": missing_family, "use": [target]})).unwrap();
-    assert_eq!(r["refitted"], json!([]), "nothing here to refit");
-    assert_eq!(figcraft_text::find_face(missing_family, "Regular").map(|f| f.family.clone()), Some(target.clone()));
-    assert_eq!(shown_in(&mut s), Some(json!([target])), "still missing, shown in the stand-in");
-    assert_eq!(*s.doc().unwrap(), before, "the session's boxes, untouched");
-    assert_eq!(s.doc().unwrap().node(id).unwrap().width, before.node(id).unwrap().width);
-    assert_eq!(s.undo_depth(), (0, 0));
-    s.execute("text.clearStandIn", &json!({"family": missing_family})).unwrap();
-    assert_eq!(*s.doc().unwrap(), before);
-    assert!(shown_in(&mut s).is_some(), "still missing");
-    s.live_sync();
-    let sent = std::mem::take(&mut script.lock().unwrap().msgs);
-    assert!(!sent.iter().any(|m| matches!(m, figcraft_collab::ClientMsg::Changes { .. })), "nothing sent: {sent:?}");
-}
-
 /// A batch that only sets and clears stand-ins is no undo step: undo and redo stay as they were.
 #[test]
 fn a_batch_of_stand_ins_only_keeps_undo_and_redo() {

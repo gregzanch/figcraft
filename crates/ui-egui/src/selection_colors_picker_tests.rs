@@ -9,7 +9,7 @@ use figcraft_engine::{Session, library};
 use serde_json::json;
 
 use crate::layers_drag_tests::Ui;
-use crate::live_tests::{flat, text_center, texts};
+use crate::test_view::{flat, text_center, texts};
 
 /// A library file publishing the colour style "Ocean" and the colour variable "Sea" (collection
 /// "Palette"), with the private style "_Draft" left unpublished, saved in `dir`; its path.

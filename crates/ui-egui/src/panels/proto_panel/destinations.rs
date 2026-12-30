@@ -300,8 +300,8 @@ mod tests {
     use crate::component_swap_default_tests::{centre, click, tree};
     use crate::component_swap_search_tests::{key, typed};
     use crate::layers_drag_tests::Ui;
-    use crate::live_tests::{flat, text_center};
     use crate::present_tests::id;
+    use crate::test_view::{flat, text_center};
 
     fn control(u: &mut Ui, role: Role, name: &str) -> Pos2 {
         u.frame(vec![]);

@@ -112,7 +112,7 @@ pub(crate) fn library_modes<'a>(doc: &'a Document, n: &'a Node) -> impl Iterator
 /// The libraries and keys of what layer `n` uses of them, for their analytics, each once: the
 /// variable modes it sets and, unless it is an instance, the styles and variables it links to.
 fn library_keys(doc: &Document, n: &Node) -> BTreeSet<(String, String)> {
-    let modes = library_modes(doc, n).map(|(r, m)| (r.library.clone(), crate::library_server::mode_key(&r.key, m)));
+    let modes = library_modes(doc, n).map(|(r, m)| (r.library.clone(), crate::library_link::mode_key(&r.key, m)));
     let links = if matches!(n.kind, NodeKind::Instance { .. }) { BTreeSet::new() } else { asset_links(n) };
     let links = links.into_iter().filter_map(|l| asset_record(doc, l)).map(|r| (r.library.clone(), r.key.clone()));
     modes.chain(links).collect()
@@ -488,7 +488,7 @@ pub fn guideline_documents(doc: &Document) -> impl Iterator<Item = (&Node, &str)
 }
 
 /// Publish `sel` (asset roots, styles and variable collections) of `doc` as the library version
-/// after `prev` (the file's last published version, here or on its server; `None`: the first),
+/// after `prev` (the file's last published version; `None`: the first),
 /// with the file's [`guideline_documents`]. `seed` keeps a first publish's new id unique. Refused
 /// when there is nothing to publish or nothing changed.
 pub fn publish(doc: &Document, prev: Option<&PublishedLibrary>, sel: &Selection, description: Option<String>, seed: u64) -> Result<PublishedLibrary> {
@@ -728,20 +728,18 @@ impl Cache {
         self.load_limited(path, MAX_LIBRARY_FILE)
     }
 
-    /// [`load`](Self::load), refusing files larger than `max_bytes`. A server library link gives
-    /// what was last fetched ([`Session::load_library`](crate::Session::load_library) fetches).
+    /// [`load`](Self::load), refusing files larger than `max_bytes`. A library on a server
+    /// or on another computer is refused without contacting it.
     pub fn load_limited(&mut self, path: &str, max_bytes: u64) -> Result<Arc<PublishedLibrary>> {
         if crate::library_builtin::is_builtin_link(path) {
             return crate::library_builtin::load(path);
         }
-        if crate::library_server::is_server_link(path) {
-            return match self.cached(path) {
-                Some(r) => r.cloned().map_err(|e| EngineError::Other(e.to_string())),
-                None => Err(EngineError::Other(crate::library_server::NOT_FETCHED.into())),
-            };
+        if crate::library_link::is_server_link(path) {
+            return Err(EngineError::Other(crate::library_link::ON_A_SERVER.into()));
         }
-        // The path comes from a document: a network share would be contacted (and on Windows get
-        // the opener's credentials) by the stat below.
+        // The path comes from a document, so opening someone else's file would otherwise reach
+        // whatever it names: a network share would be contacted (and on Windows get the opener's
+        // credentials) by the stat below.
         if !craft_docpath::is_local(path) {
             return Err(EngineError::Other(format!("{path}: a library is opened only from this computer")));
         }
@@ -777,11 +775,9 @@ impl Cache {
         self.entries.get(path).map(|e| e.result.as_ref().map_err(String::as_str))
     }
 
-    /// Remember `result` for `path` (a library fetched from a server).
+    /// Give `result` as what the last read of `path` gave, for tests that need no file.
+    #[cfg(feature = "test-support")]
     pub fn insert(&mut self, path: &str, result: std::result::Result<Arc<PublishedLibrary>, String>) {
-        if self.entries.len() >= MAX_CACHED && !self.entries.contains_key(path) {
-            self.entries.clear();
-        }
         self.entries.insert(path.to_string(), Entry { stamp: None, read_at: None, result });
     }
 }
@@ -808,7 +804,7 @@ pub(crate) fn stat(_path: &str) -> std::result::Result<Stamp, String> {
     Err(NO_FILES.into())
 }
 
-/// A library read from a file or a server, with the modes chosen inside its instances marked when
+/// A library read from a file, with the modes chosen inside its instances marked when
 /// it was published before they were overrides ([`crate::components::mark_layer_modes`]).
 pub(crate) fn settled(mut lib: PublishedLibrary) -> PublishedLibrary {
     crate::components::mark_layer_modes(Arc::make_mut(&mut lib.doc));
@@ -883,7 +879,7 @@ fn relative_to(doc_path: &str, lib: &str) -> Option<String> {
 
 /// Whether a library's path is no file's: a server link or a built-in library.
 fn elsewhere(path: &str) -> bool {
-    crate::library_server::is_server_link(path) || crate::library_builtin::is_builtin_link(path)
+    crate::library_link::is_server_link(path) || crate::library_builtin::is_builtin_link(path)
 }
 
 /// Before saving the document to `doc_path`: a library file link says where the file is from the

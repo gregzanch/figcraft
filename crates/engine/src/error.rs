@@ -24,10 +24,6 @@ pub enum EngineError {
     /// Not for the user: the canvas drops it, as the drag it belonged to is over.
     #[error("no gesture in progress")]
     NoGesture,
-    /// A command run in the background sent a request to a server and runs again with the answer
-    /// ([`background`]); never returned to other callers.
-    #[error("waiting for the server")]
-    Waiting,
     /// A bug: the command panicked. The document was rolled back.
     #[error("internal error in `{cmd}`: {msg} (the document was left as it was before; please report this bug)")]
     Internal { cmd: String, msg: String },
@@ -113,9 +109,6 @@ pub static MESSAGES: &[(&str, &str)] = &[
     ("hosted.close", crate::HOSTED_CLOSE),
     ("hosted.name", crate::HOSTED_NAME),
     ("library.readOnly", crate::library::READ_ONLY),
-    ("live.commentOnly", crate::live::COMMENT_ONLY),
-    ("live.publishing", crate::live::PUBLISHING),
-    ("live.viewOnly", crate::live::VIEW_ONLY),
     ("version.previewReadOnly", crate::PREVIEW_READ_ONLY),
 ];
 

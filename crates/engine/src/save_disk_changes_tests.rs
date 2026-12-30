@@ -282,20 +282,14 @@ fn same_size_replacements_in_the_same_timestamp_tick_are_not_missed() {
 }
 
 #[test]
-fn refresh_preserves_text_previews_live_documents_and_clean_branch_tabs() {
-    for mode in ["text-preview", "live", "branch"] {
+fn refresh_preserves_text_previews_and_clean_branch_tabs() {
+    for mode in ["text-preview", "branch"] {
         let path = temp_file(mode);
         let (mut first, mut second) = two_windows(&path);
         match mode {
             "text-preview" => {
                 let ds = second.ds_mut().unwrap();
                 ds.text_preview = Some(ds.doc.clone());
-            }
-            "live" => {
-                let script = std::sync::Arc::new(std::sync::Mutex::new(crate::live_tests::Script::default()));
-                second.live.install(Box::new(crate::live_tests::Mock(script)));
-                second.execute("collab.host", &json!({})).unwrap();
-                assert!(second.live().doc_uid.is_some());
             }
             "branch" => {
                 second.execute("branch.create", &json!({"name": "Local branch"})).unwrap();

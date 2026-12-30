@@ -6,7 +6,6 @@ use figcraft_doc::NodeId;
 use serde_json::{Value, json};
 
 use crate::Session;
-use crate::collab_live_tests::Room;
 
 fn ex(s: &mut Session, cmd: &str, p: Value) -> Value {
     s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd}: {e}"))
@@ -321,123 +320,6 @@ fn the_file_scope_undoes_across_pages_and_goes_to_the_step_s_page() {
     assert!(s.execute("edit.undo", &json!({"scope": "everything"})).is_err(), "an unknown scope is refused");
 }
 
-/// In a live session undo of the page shown takes back your own step on it, past your later
-/// edit on another page, which stays (for everyone).
-#[test]
-fn live_undo_takes_back_the_page_s_step_and_keeps_other_pages() {
-    let (mut s, one, two) = two_pages();
-    let a = rect(&mut s, 0.0);
-    select(&mut s, two);
-    let b = rect(&mut s, 0.0);
-    let mut room = Room::new(s.doc().unwrap().clone(), 1, 3);
-    let p = room.s(0);
-    select(p, one);
-    ex(p, "node.set", json!({"id": a, "props": {"name": "A edited"}}));
-    select(p, two);
-    ex(p, "node.set", json!({"id": b, "props": {"name": "B edited"}}));
-    room.settle();
-    let p = room.s(0);
-    let r = ex(p, "edit.undo", json!({}));
-    assert_eq!(r["undone"], true, "Two's own step");
-    select(p, one);
-    assert_eq!(ex(p, "edit.redo", json!({}))["redone"], false, "Two's redo waits on Two");
-    assert_eq!(ex(p, "edit.undo", json!({}))["undone"], true);
-    room.settle();
-    room.check();
-    let doc = room.server.document();
-    assert_eq!((doc.node(a).unwrap().name.as_str(), doc.node(b).unwrap().name.as_str()), ("Rectangle", "Rectangle"));
-    let p = room.s(0);
-    assert_eq!(p.page().unwrap(), one, "the page stays");
-    select(p, two);
-    assert_eq!(ex(p, "edit.redo", json!({}))["redone"], true);
-    room.settle();
-    room.check();
-    let doc = room.server.document();
-    assert_eq!((doc.node(a).unwrap().name.as_str(), doc.node(b).unwrap().name.as_str()), ("Rectangle", "B edited"), "only Two's step is redone");
-    let r = ex(room.s(0), "edit.redo", json!({}));
-    assert_eq!((r["redone"].clone(), id_of(&r["elsewhere"])), (json!(false), one), "nothing more of Two: One's step waits there");
-}
-
-/// In a live session, back on a page straight after editing another, undo takes back the older
-/// step of the page shown while the newer edit on the other page stays applied, on the server
-/// and for everyone in the session.
-#[test]
-fn live_undo_reaches_an_older_step_while_a_newer_one_elsewhere_stays() {
-    let (mut s, one, two) = two_pages();
-    let a = rect(&mut s, 0.0);
-    select(&mut s, two);
-    let b = rect(&mut s, 0.0);
-    let mut room = Room::new(s.doc().unwrap().clone(), 2, 5);
-    let p = room.s(0);
-    select(p, one);
-    ex(p, "node.set", json!({"id": a, "props": {"name": "A edited"}}));
-    select(p, two);
-    ex(p, "node.set", json!({"id": b, "props": {"name": "B edited"}}));
-    select(p, one);
-    room.settle();
-    assert_eq!(ex(room.s(0), "edit.undo", json!({}))["undone"], true, "One's older step");
-    room.settle();
-    room.check();
-    let names = |d: &figcraft_doc::Document| (d.node(a).unwrap().name.clone(), d.node(b).unwrap().name.clone());
-    let want = ("Rectangle".to_string(), "B edited".to_string());
-    assert_eq!(names(room.server.document()), want, "the newer edit on Two stays on the server");
-    assert_eq!(names(room.s(1).doc().unwrap()), want, "and for the other person");
-    assert_eq!(room.s(0).page().unwrap(), one, "the page stays");
-}
-
-/// In a live session too, redoing a rename that makes the page shown a divider leaves it for a
-/// page that opens.
-#[test]
-fn live_redo_never_leaves_a_divider_open() {
-    let (mut s, one, two) = two_pages();
-    select(&mut s, two);
-    rect(&mut s, 0.0);
-    select(&mut s, one);
-    let mut room = Room::new(s.doc().unwrap().clone(), 1, 7);
-    let p = room.s(0);
-    select(p, one);
-    ex(p, "page.rename", json!({"id": one, "name": "-"}));
-    assert_eq!(p.page().unwrap(), two, "a divider isn't open");
-    room.settle();
-    assert_eq!(ex(room.s(0), "edit.undo", json!({}))["undone"], true);
-    room.settle();
-    let p = room.s(0);
-    select(p, one);
-    assert_eq!(ex(p, "edit.redo", json!({}))["redone"], true);
-    room.settle();
-    let p = room.s(0);
-    let (doc, page) = (p.doc().unwrap().clone(), p.page().unwrap());
-    assert!(doc.is_divider(one));
-    assert!(doc.pages.contains(&page) && !doc.is_divider(page), "{page} opens");
-}
-
-/// In a live session too, deleting a page belongs to the page it was deleted from: undo on a
-/// third page leaves it deleted, undo on that page brings it back for everyone.
-#[test]
-fn live_page_deletion_is_undone_only_where_it_was_deleted() {
-    let (mut s, one, two) = two_pages();
-    select(&mut s, two);
-    rect(&mut s, 0.0);
-    let three = id_of(&ex(&mut s, "page.add", json!({"name": "Three"})));
-    select(&mut s, one);
-    let mut room = Room::new(s.doc().unwrap().clone(), 2, 9);
-    let p = room.s(0);
-    select(p, one);
-    ex(p, "page.delete", json!({"id": two}));
-    select(p, three);
-    room.settle();
-    let r = ex(room.s(0), "edit.undo", json!({}));
-    assert_eq!((r["undone"].clone(), id_of(&r["elsewhere"])), (json!(false), one), "not from an unrelated page");
-    room.settle();
-    assert!(!room.server.document().pages.contains(&two));
-    let p = room.s(0);
-    select(p, one);
-    assert_eq!(ex(p, "edit.undo", json!({}))["undone"], true);
-    room.settle();
-    room.check();
-    assert!(room.server.document().pages.contains(&two), "back for everyone");
-}
-
 /// Deleting the page shown leaves neither the page it changed nor the one it was made on: the
 /// step belongs to the page shown right after it, and other pages leave it alone. Deletes `two`
 /// while it shows and returns the page shown after it and the unrelated one.
@@ -464,88 +346,6 @@ fn deleting_the_page_shown_is_undone_only_on_the_page_shown_after_it() {
     select(&mut s, landed);
     assert_eq!(ex(&mut s, "edit.undo", json!({}))["undone"], true);
     assert!(s.doc().unwrap().pages.contains(&two));
-}
-
-/// The same in a live session: undo on an unrelated page leaves the deleted page deleted for
-/// everyone; undo on the page shown after the deletion brings it back.
-#[test]
-fn live_deleting_the_page_shown_is_undone_only_on_the_page_shown_after_it() {
-    let (mut s, one, two) = two_pages();
-    select(&mut s, two);
-    rect(&mut s, 0.0);
-    let three = id_of(&ex(&mut s, "page.add", json!({"name": "Three"})));
-    select(&mut s, one);
-    let mut room = Room::new(s.doc().unwrap().clone(), 2, 11);
-    let (landed, other) = delete_the_page_shown(room.s(0), one, two, three);
-    room.settle();
-    let p = room.s(0);
-    select(p, other);
-    let r = ex(p, "edit.undo", json!({}));
-    assert_eq!((r["undone"].clone(), id_of(&r["elsewhere"])), (json!(false), landed), "not from an unrelated page");
-    room.settle();
-    assert!(!room.server.document().pages.contains(&two));
-    let p = room.s(0);
-    select(p, landed);
-    assert_eq!(ex(p, "edit.undo", json!({}))["undone"], true);
-    room.settle();
-    room.check();
-    assert!(room.server.document().pages.contains(&two), "back for everyone");
-}
-
-/// In a live session, moving a layer to another page belongs to the page it left too, as in a
-/// file of your own: undo there puts it back for everyone.
-#[test]
-fn live_a_layer_moved_to_another_page_is_undone_from_the_page_it_left() {
-    let (mut s, one, two) = two_pages();
-    let a = rect(&mut s, 0.0);
-    let mut room = Room::new(s.doc().unwrap().clone(), 2, 13);
-    let p = room.s(0);
-    select(p, one);
-    ex(p, "object.moveToPage", json!({"ids": [a], "page": two}));
-    room.settle();
-    let p = room.s(0);
-    select(p, one);
-    assert_eq!(ex(p, "edit.undo", json!({}))["undone"], true, "from the page it left");
-    room.settle();
-    room.check();
-    assert_eq!(room.server.document().page_of(a), Some(one), "back for everyone");
-}
-
-/// In a live session, a layer moved out of a frame that was deleted next goes back only once the
-/// frame is back: undo on the page it went to waits for the deletion's undo on the page it left,
-/// then puts it back in the frame for everyone.
-#[test]
-fn live_a_move_out_of_a_deleted_frame_waits_for_the_frame() {
-    let (mut s, one, two) = two_pages();
-    let a = rect(&mut s, 0.0);
-    ex(&mut s, "object.frameSelection", json!({"ids": [a]}));
-    let frame = s.doc().unwrap().node(a).unwrap().parent.unwrap();
-    let mut room = Room::new(s.doc().unwrap().clone(), 2, 17);
-    let p = room.s(0);
-    select(p, one);
-    ex(p, "object.moveToPage", json!({"ids": [a], "page": two}));
-    ex(p, "edit.delete", json!({"ids": [frame]}));
-    room.settle();
-    let p = room.s(0);
-    select(p, two);
-    let r = ex(p, "edit.undo", json!({}));
-    assert_eq!(
-        (r["undone"].clone(), id_of(&r["elsewhere"]), r["elsewhere"]["after"].clone()),
-        (json!(false), one, json!(true)),
-        "the deletion first"
-    );
-    room.settle();
-    assert_eq!(room.server.document().page_of(a), Some(two), "the move is kept");
-    let p = room.s(0);
-    select(p, one);
-    assert_eq!(ex(p, "edit.undo", json!({}))["undone"], true, "the frame comes back");
-    room.settle();
-    let p = room.s(0);
-    select(p, two);
-    assert_eq!(ex(p, "edit.undo", json!({}))["undone"], true, "then the move");
-    room.settle();
-    room.check();
-    assert_eq!(room.server.document().node(a).unwrap().parent, Some(frame), "back in its frame for everyone");
 }
 
 /// Makes a main component on `one` and, on `two`, an instance of it: the instance's step uses
@@ -578,42 +378,6 @@ fn a_component_used_on_another_page_waits_for_its_instance() {
     select(&mut s, one);
     assert_eq!(ex(&mut s, "edit.undo", json!({}))["undone"], true, "then the component");
     assert!(!has(&s, main));
-}
-
-#[test]
-fn live_a_component_used_on_another_page_waits_for_its_instance() {
-    let (s, one, two) = two_pages();
-    let mut room = Room::new(s.doc().unwrap().clone(), 2, 19);
-    let (main, inst) = component_used_on_another_page(room.s(0), one, two);
-    room.settle();
-    waits_for(room.s(0), two);
-    room.settle();
-    room.check();
-    let doc = room.server.document();
-    assert!(doc.contains(main) && doc.contains(inst), "the instance keeps its main for everyone");
-}
-
-/// In a live session, a shared style goes back only after the later steps, as in a file of your
-/// own: a layer on another page that uses it keeps it.
-#[test]
-fn live_a_style_used_on_another_page_waits_for_that_page() {
-    let (mut s, one, two) = two_pages();
-    let on_one = rect(&mut s, 0.0);
-    select(&mut s, two);
-    let on_two = rect(&mut s, 0.0);
-    select(&mut s, one);
-    let mut room = Room::new(s.doc().unwrap().clone(), 2, 21);
-    let p = room.s(0);
-    select(p, one);
-    ex(p, "style.create", json!({"type": "paint", "name": "Brand", "from": on_one}));
-    select(p, two);
-    ex(p, "style.apply", json!({"ids": [on_two], "style": "Brand"}));
-    select(p, one);
-    room.settle();
-    waits_for(room.s(0), two);
-    room.settle();
-    room.check();
-    assert!(room.server.document().styles.iter().any(|st| st.name == "Brand"), "the style stays for everyone");
 }
 
 /// Makes a style from a layer on `one`, applies it to a layer on `two` and undoes both (the
@@ -652,44 +416,6 @@ fn a_style_s_use_on_another_page_is_redone_after_the_style() {
     assert_eq!(ex(&mut s, "edit.redo", json!({}))["redone"], true, "then its use");
 }
 
-/// The same in a live session.
-#[test]
-fn live_a_style_s_use_on_another_page_is_redone_after_the_style() {
-    let (mut s, one, two) = two_pages();
-    let on_one = rect(&mut s, 0.0);
-    select(&mut s, two);
-    let on_two = rect(&mut s, 0.0);
-    let mut room = Room::new(s.doc().unwrap().clone(), 2, 23);
-    style_used_on_another_page_undone(room.s(0), one, two, on_one, on_two);
-    room.settle();
-    redo_waits_for(room.s(0), one);
-    room.settle();
-    room.check();
-    assert!(room.server.document().styles.iter().all(|st| st.name != "Brand"), "nothing came back for anyone");
-}
-
-/// In a live session too, a page's timeline is undone on that page only.
-#[test]
-fn live_a_page_s_timeline_is_undone_only_on_that_page() {
-    let (s, one, two) = two_pages();
-    let mut room = Room::new(s.doc().unwrap().clone(), 2, 15);
-    let p = room.s(0);
-    select(p, two);
-    ex(p, "motion.timeline", json!({"page": one, "duration": 3000}));
-    room.settle();
-    let set = room.server.document().timelines.get(&one).copied();
-    let r = ex(room.s(0), "edit.undo", json!({}));
-    assert_eq!((r["undone"].clone(), id_of(&r["elsewhere"])), (json!(false), one), "not from another page");
-    room.settle();
-    assert_eq!(room.server.document().timelines.get(&one).copied(), set, "the timeline is kept");
-    let p = room.s(0);
-    select(p, one);
-    assert_eq!(ex(p, "edit.undo", json!({}))["undone"], true);
-    room.settle();
-    room.check();
-    assert_ne!(room.server.document().timelines.get(&one).copied(), set, "undone on its page, for everyone");
-}
-
 fn md_link_style(s: &Session, d: NodeId, url: &str) -> figcraft_doc::TextStyle {
     let doc = s.doc().unwrap();
     doc.node(d)
@@ -705,6 +431,7 @@ fn md_link_style(s: &Session, d: NodeId, url: &str) -> figcraft_doc::TextStyle {
 /// one page disappears or returns, a Markdown document on another page that links to it refreshes
 /// its link look (and later snapshots rewritten in the stack do too).
 #[test]
+#[allow(clippy::cognitive_complexity)] // One long story: each step reads the stack the last one left.
 fn page_scoped_undo_and_redo_refresh_cross_page_markdown_links() {
     use figcraft_color::Paint;
     use figcraft_doc::{MD_BROKEN, MD_LINK, TextDecoration};

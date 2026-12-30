@@ -4,15 +4,13 @@
 //! fail before the first frame (#965, #1438), and never more starts than attempts.
 
 use std::process::Command;
-use std::time::Duration;
 
 use eframe::egui_wgpu::{WgpuConfiguration, WgpuError, WgpuSetup, WgpuSetupCreateNew};
 use eframe::wgpu::{AdapterInfo, Backend, Backends, DeviceType, Dx12Compiler, Dx12SwapchainKind, InstanceFlags, PowerPreference};
 
-use crate::control_server::bind;
 use crate::graphics::{
     ATTEMPT_ENV, Attempt, Display, Plan, STARTUP_FRAMES, WARP_ENV, apply, attempts, choose, current, display_gpu, follow_monitors, monitor_gpu,
-    names, next, port_wait, restart_command,
+    names, next, restart_command,
 };
 
 /// What eframe offers when `WGPU_BACKEND` isn't set.
@@ -139,23 +137,6 @@ fn every_attempt_compiles_with_fxc_and_leaves_the_indirect_validation_out() {
             let want = if attempt.fast { PowerPreference::HighPerformance } else { PowerPreference::LowPower };
             assert_eq!(create.power_preference, want);
         }
-    }
-}
-
-#[test]
-fn a_start_again_waits_for_the_control_port_the_ending_app_still_holds() {
-    let held = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("a free port");
-    let port = held.local_addr().expect("its address").port();
-    let busy = bind(port, Duration::ZERO).expect_err("the port is held");
-    assert_eq!(busy.kind(), std::io::ErrorKind::AddrInUse);
-    let release = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(200));
-        drop(held);
-    });
-    assert!(bind(port, Duration::from_secs(10)).is_ok(), "bound once the other app let go");
-    release.join().expect("released");
-    if std::env::var_os(ATTEMPT_ENV).is_none() {
-        assert_eq!(port_wait(), Duration::ZERO, "a first start doesn't wait");
     }
 }
 

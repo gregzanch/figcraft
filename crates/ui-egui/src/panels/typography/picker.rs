@@ -48,7 +48,7 @@ const MENU_HEIGHT: f32 = LIST_HEIGHT + 70.0;
 /// Which families the font menu lists (its filter dropdown; kept while the app runs).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Filter {
-    /// The installed families, recent first, and those the font store has when searching.
+    /// The installed families, recent first.
     #[default]
     All,
     /// The families the file's text is set in, installed or not, as the menu opened.
@@ -56,17 +56,11 @@ enum Filter {
     Variable,
     /// Those installed on this computer or loaded from a file, not only built into the app.
     Installed,
-    /// The font store's families that aren't installed.
-    ToDownload,
 }
 
 impl Filter {
-    /// The filters offered: no font store in the browser.
-    const OFFERED: &[Filter] = if cfg!(target_arch = "wasm32") {
-        &[Filter::All, Filter::InFile, Filter::Variable, Filter::Installed]
-    } else {
-        &[Filter::All, Filter::InFile, Filter::Variable, Filter::Installed, Filter::ToDownload]
-    };
+    /// The filters offered.
+    const OFFERED: &[Filter] = &[Filter::All, Filter::InFile, Filter::Variable, Filter::Installed];
 
     fn label(self) -> &'static str {
         match self {
@@ -74,7 +68,6 @@ impl Filter {
             Filter::InFile => tr("In this file"),
             Filter::Variable => tr("Variable fonts"),
             Filter::Installed => tr("Installed fonts"),
-            Filter::ToDownload => tr("Available to download"),
         }
     }
 }
@@ -119,30 +112,12 @@ struct Header {
     step: i64,
     /// Enter picked this family.
     entered: Option<String>,
-    /// The rows from here on are families the font store has that aren't installed.
-    store_from: usize,
-}
-
-/// The font store's families with `q` in their name that aren't installed, worked out again only
-/// when the search or the number of installed families changes.
-fn downloadable(ui: &Ui, q: &str, installed: usize) -> Vec<String> {
-    let id = Id::unique("font_store_matches");
-    let key = (q.to_string(), installed);
-    if let Some((k, found)) = ui.data(|d| d.get_temp::<((String, usize), Vec<String>)>(id))
-        && k == key
-    {
-        return found;
-    }
-    let found = figcraft_engine::fonts::downloadable(q);
-    ui.data_mut(|d| d.insert_temp(id, (key, found.clone())));
-    found
 }
 
 /// The searchable family menu under `anchor`: click a family, or step through it with Up and Down
 /// and press Enter. Hovering a family previews it on the canvas (closing without picking restores
-/// the original). Searching also lists the free families the font store has that aren't installed
-/// (the caller downloads one picked from there). A filter dropdown under the search field narrows
-/// the list to the families `doc` uses, variable, installed or available to download ones.
+/// the original). A filter dropdown under the search field narrows the list to the families `doc`
+/// uses, variable or installed ones.
 /// `before_search` draws the rows above the search field and returns true when one
 /// of them handled the menu (it closed it). None while the menu is closed.
 ///
@@ -159,21 +134,19 @@ pub(crate) fn font_picker(
     picker(ui, anchor, current, width, before_search, true, doc)
 }
 
-/// [`font_picker`] of the installed families only, without filters: searching doesn't list the
-/// font store's, so whatever is picked is installed.
+/// [`font_picker`] without the filters.
 pub(crate) fn installed_font_picker(ui: &Ui, anchor: &egui::Response, current: Option<&str>, width: f32) -> Option<FontPick> {
     picker(ui, anchor, current, width, |_| false, false, None)
 }
 
-/// [`font_picker`]; with `store`, the filters (In this file lists `doc`'s families) and the font
-/// store's families in search results.
+/// [`font_picker`]; with `filters`, the filter dropdown (In this file lists `doc`'s families).
 fn picker(
     ui: &Ui,
     anchor: &egui::Response,
     current: Option<&str>,
     width: f32,
     before_search: impl FnOnce(&mut Ui) -> bool,
-    store: bool,
+    filters: bool,
     doc: Option<&figcraft_doc::Document>,
 ) -> Option<FontPick> {
     let t = Tokens::get(ui.ctx());
@@ -188,7 +161,7 @@ fn picker(
         ui.data_mut(|d| d.remove::<bool>(filter_open));
         // Worked out as the menu opens: hovering a family previews it in the document, which
         // would change this list under the pointer.
-        if store {
+        if filters {
             let in_file = doc.map(figcraft_engine::fonts::families).unwrap_or_default();
             ui.data_mut(|d| d.insert_temp(in_file_id, in_file));
         }
@@ -227,7 +200,7 @@ fn picker(
                 }
                 ui.data_mut(|d| d.insert_temp(q_id, q.clone()));
                 let mut filter = Filter::All;
-                if store {
+                if filters {
                     let was = ui.data(|d| d.get_temp::<Filter>(filter_id)).unwrap_or_default();
                     filter = filter_dropdown(ui, was, search.id);
                     if filter != was {
@@ -252,15 +225,9 @@ fn picker(
                     ),
                     Filter::Variable => Some(figcraft_text::variable_families()),
                     Filter::Installed => Some(figcraft_text::installed_families()),
-                    Filter::ToDownload => Some(Vec::new()),
                 };
                 let matches: Vec<String> =
                     listed.as_deref().unwrap_or(&all).iter().filter(|f| ql.is_empty() || f.to_lowercase().contains(&ql)).cloned().collect();
-                let in_store = match filter {
-                    Filter::All if store && !ql.is_empty() => downloadable(ui, &ql, all.len()),
-                    Filter::ToDownload => downloadable(ui, &ql, all.len()),
-                    _ => Vec::new(),
-                };
                 let mut rows: Vec<PickRow> = Vec::new();
                 if ql.is_empty() && filter == Filter::All {
                     let recent: Vec<String> =
@@ -271,19 +238,11 @@ fn picker(
                         rows.push(PickRow::Header(tr("All fonts")));
                     }
                 }
-                if matches.is_empty() && in_store.is_empty() {
+                if matches.is_empty() {
                     widgets::label(ui, tr("No fonts match"), t.text_tertiary);
                     return Header::default();
                 }
                 rows.extend(matches.into_iter().map(PickRow::Family));
-                let store_from = rows.len();
-                if !in_store.is_empty() {
-                    // The filter names them already.
-                    if filter == Filter::All {
-                        rows.push(PickRow::Header(tr("Available to download")));
-                    }
-                    rows.extend(in_store.into_iter().map(PickRow::Family));
-                }
                 let family = |i: usize| match rows.get(i) {
                     Some(PickRow::Family(f)) => Some(f.clone()),
                     _ => None,
@@ -328,7 +287,7 @@ fn picker(
                     entered = hi.and_then(family).or(first);
                     ui.close();
                 }
-                Header { rows, hi, step, entered, store_from }
+                Header { rows, hi, step, entered }
             },
             ROW,
             |h| h.rows.len(),
@@ -371,14 +330,7 @@ fn picker(
                                 );
                             }
                             let text_min = pos2(rect.min.x + 22.0, rect.min.y);
-                            let in_store = i >= h.store_from;
-                            if in_store {
-                                // Not installed: no preview, and where it downloads from.
-                                let source = figcraft_engine::fonts::source(f).unwrap_or_default();
-                                let dim = if hovered { t.accent_on } else { t.text_tertiary };
-                                ui.painter().text(pos2(rect.max.x - 8.0, rect.center().y), Align2::RIGHT_CENTER, source, regular(10.5), dim);
-                            }
-                            let preview = if in_store { None } else { crate::font_preview::family(ui.ctx(), f, 13.0, &mut budget) };
+                            let preview = crate::font_preview::family(ui.ctx(), f, 13.0, &mut budget);
                             match preview {
                                 Some(tex) => {
                                     crate::font_preview::paint(
@@ -398,14 +350,13 @@ fn picker(
                                 picked = Some(f.clone());
                                 ui.close();
                             }
-                            if resp.hovered() && !in_store {
+                            if resp.hovered() {
                                 hovered_family = Some(f.clone());
                             }
                         }
                     }
                 }
-                // A family that isn't installed has nothing to preview.
-                let highlighted = hi.filter(|i| *i < h.store_from).and_then(|i| match h.rows.get(i) {
+                let highlighted = hi.and_then(|i| match h.rows.get(i) {
                     Some(PickRow::Family(f)) => Some(f.clone()),
                     _ => None,
                 });

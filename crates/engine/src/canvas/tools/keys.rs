@@ -123,11 +123,6 @@ impl Session {
     /// focus view, once the focused frame or nothing is selected, it ends the focus view).
     pub fn escape(&mut self) -> Result<()> {
         self.settle_click()?;
-        // Following someone in a live session, or an AI agent: Escape stops that (both) first.
-        let (person, agent) = (self.live_unfollow(), self.agent_unfollow());
-        if person || agent {
-            return Ok(());
-        }
         if self.tool.pen.is_some() {
             return self.pen_end();
         }

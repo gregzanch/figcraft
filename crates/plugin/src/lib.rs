@@ -4,12 +4,11 @@
 //! callback, where settings are kept); this crate only runs modules safely: a metered interpreter
 //! with a memory cap, no WASI and a handful of host functions. See `docs/plugins.md`.
 
-pub mod bundle;
 pub mod manifest;
 mod sandbox;
 pub mod widget;
 
-pub use manifest::{API_VERSION, Access, MANIFEST_FILE, Manifest, Network, Panel, Param, ParamKind, Permissions, Placement, PluginCommand};
+pub use manifest::{API_VERSION, Access, MANIFEST_FILE, Manifest, Panel, Param, ParamKind, Permissions, Placement, PluginCommand};
 pub use sandbox::{ENTRY, Host, IMPORT_MODULE, Instance, Limits, PluginError, RunOutput, UiChange, check_module, run};
 pub use widget::{FieldOptions, MenuItem, MenuKind, WidgetHover, WidgetKind, WidgetNode, WidgetRender, WidgetTimer};
 
@@ -33,11 +32,9 @@ pub fn generate_code(bytes: &[u8], layer: serde_json::Value, limits: &Limits) ->
 }
 
 #[cfg(test)]
-mod bundle_tests;
-#[cfg(test)]
 mod libraries_tests;
 #[cfg(test)]
-mod network_tests;
+mod offline_tests;
 #[cfg(test)]
 mod placement_tests;
 #[cfg(test)]

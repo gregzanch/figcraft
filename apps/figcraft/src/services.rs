@@ -547,10 +547,7 @@ pub fn start_session(dir: Option<&Path>, session: &mut Session, fresh: bool) -> 
 
 /// Everything quitting keeps, all done when it returns (macOS then ends the process): the
 /// preferences in `dir` with the files open now, which the next start reopens, and where each was
-/// left, this run's recovery copies ([`Recovery::quit`](crate::recovery::Recovery::quit))
-/// and the live sessions' ends (one this app hosts tells everyone and stops; a joined one leaves).
-/// They come last: a router that doesn't answer holds them up for some seconds
-/// ([`Lives::finish`](figcraft_engine::live::Lives::finish)), and all the rest is kept by then.
+/// left, and this run's recovery copies ([`Recovery::quit`](crate::recovery::Recovery::quit)).
 pub fn shutdown(app: &mut FigApp, dir: Option<&Path>, recovery: Option<crate::recovery::Recovery>) {
     app.session.remember_open_files();
     app.session.remember_views();
@@ -568,27 +565,17 @@ pub fn shutdown(app: &mut FigApp, dir: Option<&Path>, recovery: Option<crate::re
             Err(e) => log::warn!("projects: not kept when quitting: {e:?}"),
         }
     }
-    // Before the sessions end: a recovered online file's copy waits for its session's outcome.
     // A quit that didn't ask about unsaved changes because their copies were written
     // (Preferences ▸ Keep unsaved files when quitting) keeps the copies for the next start.
     if let Some(r) = recovery {
         r.quit(&app.session, app.ui.quit && !app.ui.kept_unsaved);
     }
-    let kept_ports = std::mem::take(&mut app.session.live).finish();
-    // Nobody is left to tell that a router kept a port open, so the next start does.
-    if let Some(dir) = dir.filter(|_| !kept_ports.is_empty()) {
-        app.session.prefs.kept_ports.extend(kept_ports);
-        let _ = write_prefs(dir, &app.session.prefs);
-    }
 }
 
 /// Write `prefs` to `dir` atomically (a temporary file renamed over the old one: a crash leaves
-/// either version whole). They hold online owner tokens, so on Unix only the owner can read them.
-/// The recent files are merged with the ones on disk ([`merged_recents`]), so are the ports a
-/// router kept ([`crate::kept_ports`]), and the agent consent
-/// saved there stays unless `prefs` holds a newer change of it ([`Prefs::connect_agents_at`]):
-/// another app window's older copy never brings back consent the person took back, however often
-/// that window saves. Your board templates stay as the file holds them ([`change_templates`] keeps
+/// either version whole). They can hold an earlier version's tokens of online files, so on Unix only
+/// the owner can read them. The recent files are merged with the ones on disk ([`merged_recents`]).
+/// Your board templates stay as the file holds them ([`change_templates`] keeps
 /// them). Reading, merging and writing hold a lock on
 /// `state.json.lock`, so saves from several app processes at once take turns and none writes over a
 /// change it didn't read. A save that can't take the lock, finds a file it can't read, or that would
@@ -608,23 +595,6 @@ pub(crate) fn write_prefs(dir: &Path, prefs: &Prefs) -> Result<(), String> {
     })?;
     let mut kept = json!(prefs);
     kept["recent_files"] = json!(merged_recents(prefs, &on_disk));
-    kept["kept_ports"] = json!(crate::kept_ports::merged(prefs, &on_disk));
-    // The installation's plugin rater id, once kept, stays: a window that read the preferences
-    // before it was made (or made its own meanwhile) never replaces or drops it ([`keep_rater`]).
-    if let Some(id) = kept_rater(&on_disk) {
-        kept["plugin_rater"] = json!(id);
-    }
-    let saved_at = on_disk.pointer("/prefs/connectAgentsAt").and_then(Value::as_u64);
-    if prefs.connect_agents_at <= saved_at
-        && let Some(kept) = kept.as_object_mut()
-    {
-        for key in ["connectAgents", "connectAgentsAt"] {
-            match on_disk.pointer(&format!("/prefs/{key}")) {
-                Some(saved) => kept.insert(key.into(), saved.clone()),
-                None => kept.remove(key),
-            };
-        }
-    }
     // Your board templates as kept now: each save and delete wrote its own change ([`change_templates`]),
     // and this window's list may be older.
     if let Some(saved) = on_disk.get("prefs").filter(|p| p.is_object()) {
@@ -679,44 +649,6 @@ pub(crate) fn change_templates(
         .map_err(|e| fail(format!("couldn't write them in {}: {e}", dir.display())))?;
     drop(lock);
     Ok(list)
-}
-
-/// The plugin rater id kept in the preferences file `on_disk`, if a valid one is.
-fn kept_rater(on_disk: &Value) -> Option<String> {
-    on_disk.pointer("/prefs/plugin_rater").and_then(Value::as_str).filter(|r| figcraft_engine::plugin_directory::valid_rater(r)).map(str::to_string)
-}
-
-/// The installation's one plugin rater id, shared by every app window
-/// ([`figcraft_engine::plugin_directory::RaterStore`]): the one kept in `dir`'s preferences, or
-/// else `mine`, which is kept there now. Holds the same lock as [`write_prefs`], so two windows
-/// rating for the first time at once still end with one id. `None` when it can't be kept.
-pub(crate) fn keep_rater(dir: &Path, mine: &str) -> Option<String> {
-    let lock = lock_state(dir).map_err(|e| log::warn!("preferences: couldn't lock them in {} for the rater id: {e}", dir.display())).ok()?;
-    let mut state =
-        try_read_state(dir).map_err(|why| log::warn!("preferences: the rater id isn't kept over a file that can't be read: {why}")).ok()?;
-    if let Some(id) = kept_rater(&state) {
-        return Some(id);
-    }
-    if !state.get("prefs").is_some_and(Value::is_object) {
-        state = json!({"prefs": {}});
-    }
-    state["prefs"]["plugin_rater"] = json!(mine);
-    let written = write_state(dir, &state);
-    drop(lock);
-    match written {
-        Ok(()) => Some(mine.to_string()),
-        Err(e) => {
-            log::warn!("preferences: couldn't keep the rater id in {}: {e}", dir.display());
-            None
-        }
-    }
-}
-
-/// Write `state` as the preferences file in `dir`, whole or not at all. Only while [`lock_state`]
-/// is held.
-pub(crate) fn write_state(dir: &Path, state: &Value) -> std::io::Result<()> {
-    let tmp = dir.join("state.json.tmp");
-    write_private(&tmp, state.to_string().as_bytes()).and_then(|()| std::fs::rename(&tmp, dir.join(STATE)))
 }
 
 /// The lock every preferences save holds while it reads, merges and writes `state.json`
@@ -896,10 +828,6 @@ impl Services for Desktop {
         self.dir.clone()
     }
 
-    fn agent_config_path(&self) -> Option<std::path::PathBuf> {
-        crate::services::config_dir().map(|d| d.join("agents.json"))
-    }
-
     fn pick_open(&mut self, title: &str, exts: &[&str]) -> DialogFuture {
         let pick = picked(self.dialog_in_last_folder(title).add_filter("Supported files", exts).pick_file());
         remembering(self.last_folder.clone(), pick, false)
@@ -1021,9 +949,6 @@ impl Services for Desktop {
         let board = objc2_app_kit::NSPasteboard::generalPasteboard();
         let png = board.dataForType(&objc2_foundation::NSString::from_str(MACOS_PASTEBOARD_PNG))?;
         (png.len() <= figcraft_ui_egui::MAX_CLIPBOARD_PNG_BYTES).then(|| png.to_vec())
-    }
-    fn open_url(&mut self, url: &str) {
-        let _ = webbrowser::open(url);
     }
     fn open_in_photocraft(&mut self, path: &Path) -> bool {
         let Some(mut command) = photocraft_command(path) else { return false };

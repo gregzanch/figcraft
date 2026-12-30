@@ -6,7 +6,7 @@
 //! A drag, a nudge and `transform.move` drop what they move ([`stack_drops`]): a sticky whose
 //! middle lands on another sticky or a stack joins it, one moved off its stack leaves it. Other
 //! edits that move stickies (rotating, aligning, resizing, auto layout) stack nothing.
-//! [`settle_stacks`] keeps stacks in shape in the normalize pass, so undo and live-session edits
+//! [`settle_stacks`] keeps stacks in shape in the normalize pass, so undo and branch merges
 //! end the same: a touched stack lays its stickies out again, counts them and goes when fewer
 //! than two are left.
 
@@ -183,7 +183,7 @@ fn set_badge(doc: &mut Document, stack: NodeId, count: usize, size: (f64, f64)) 
 }
 
 /// A stack holds only its stickies and its count badge: any other layer that got into stack `id`
-/// (a reparent, a paste, a peer's edit) goes out to the stack's parent, just above it, keeping its
+/// (a reparent, a paste, a branch merge) goes out to the stack's parent, just above it, keeping its
 /// place on the page, so laying the stack out, dissolving or spreading it never deletes it.
 fn evict_strays(doc: &mut Document, id: NodeId) -> Result<()> {
     let badge = badge_of(doc, id);

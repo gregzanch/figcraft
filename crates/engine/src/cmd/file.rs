@@ -203,7 +203,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "file.refresh",
             "Refresh saved files",
-            "{automatic? (false: retry immediately; true: failed replacements wait 30 seconds)}  reload externally changed native files with no local edits, previews, branch tabs or live session; keeps tab identity and view; returns {refreshed: [document uid], errors: [message], conflicts: [message] (files another app saved while their tab has unsaved edits, left unloaded)}",
+            "{automatic? (false: retry immediately; true: failed replacements wait 30 seconds)}  reload externally changed native files with no local edits, previews or branch tabs; keeps tab identity and view; returns {refreshed: [document uid], errors: [message], conflicts: [message] (files another app saved while their tab has unsaved edits, left unloaded)}",
             false,
             refresh
         ),
@@ -264,7 +264,7 @@ pub fn specs() -> Vec<CommandSpec> {
             s.active = s.docs.len() - 1;
             Ok(json!({"index": s.active}))
         }),
-        spec!("file.revert", "Revert to saved", "{}  leave the live session first, if any", false, |s, _| {
+        spec!("file.revert", "Revert to saved", "{}", false, |s, _| {
             revert(s)?;
             ok()
         }),
@@ -594,7 +594,6 @@ fn close(s: &mut Session, p: &Value) -> Result<Value> {
     let active_uid = s.docs.get(s.active).map(|d| d.uid);
     s.remember_view(i);
     s.remove_tabs(|d| d.uid == uid);
-    s.restore_closed(uid);
     if let Some(path) = reopenable {
         remember_closed(s, path);
     }

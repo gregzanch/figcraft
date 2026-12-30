@@ -140,27 +140,29 @@ impl FigApp {
     }
 }
 
-/// The Share button's width: as wide as its label needs (longer in some languages).
-pub(crate) fn share_width(ui: &Ui) -> f32 {
-    let label = ui.painter().layout_no_wrap(tr("Share").to_string(), semibold(11.5), Color32::WHITE);
+/// The Export button's width: as wide as its label needs (longer in some languages).
+pub(crate) fn export_width(ui: &Ui) -> f32 {
+    let label = ui.painter().layout_no_wrap(tr("Export").to_string(), semibold(11.5), Color32::WHITE);
     (label.size().x + 24.0).max(56.0)
 }
 
-/// The Share button in `at` (the right panel's top bar, or a board's top-right pill while its
-/// panel is hidden), with the share popover under it.
-pub(crate) fn share_button(app: &mut FigApp, ui: &mut Ui, at: Rect) {
+/// The Export button in `at` (the right panel's top bar, or a board's top-right pill while its
+/// panel is hidden): it opens the export window.
+pub(crate) fn export_button(app: &mut FigApp, ui: &mut Ui, at: Rect) {
     let t = Tokens::get(ui.ctx());
-    let resp = ui.interact(at, ui.scope_id().with("share"), Sense::click()).tip(tr("Share: live session, export"));
+    let resp = ui.interact(at, ui.scope_id().with("export"), Sense::click()).tip(tr("Export…"));
     let fill = if resp.hovered() { t.accent_hover } else { t.accent };
     let ink = crate::theme::text_ink(t.tool_foreground, fill);
-    let label = ui.painter().layout_no_wrap(tr("Share").to_string(), semibold(11.5), ink);
+    let label = ui.painter().layout_no_wrap(tr("Export").to_string(), semibold(11.5), ink);
     ui.painter().rect_filled(at, CornerRadius::same(6), fill);
     ui.painter().rect_stroke(at, CornerRadius::same(6), egui::Stroke::new(1.0, t.accent_edge), egui::StrokeKind::Inside);
     ui.painter().galley(at.center() - label.size() / 2.0, label, ink);
-    crate::live::share_popover(app, &resp);
+    if resp.clicked() {
+        app.ui.export_preview = true;
+    }
 }
 
-/// Draw the right panel: people, present and share controls, Design/Prototype tabs and zoom
+/// Draw the right panel: present and export controls, Design/Prototype tabs and zoom
 /// menu, then route the scroll area to comments, frame presets, design, prototype or inspect.
 pub fn right_panel(app: &mut FigApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
@@ -177,14 +179,14 @@ pub fn right_panel(app: &mut FigApp, ui: &mut Ui) {
     let x = if app.ui.mirrored { edge.max.x } else { edge.min.x };
     ui.painter().vline(x, edge.y_range(), Stroke::new(1.0, t.border));
     let w = ui.available_width();
-    // Top bar: people (you and the others in a live session), present, share.
+    // Top bar: present, export.
     let (top, _) = ui.allocate_exact_size(vec2(w, 48.0), Sense::hover());
     // As wide as its label needs (longer in some languages).
-    let sw = share_width(ui);
-    let share = Rect::from_min_size(pos2(top.max.x - 14.0 - sw, top.center().y - 16.0), vec2(sw, 32.0));
-    share_button(app, ui, share);
+    let sw = export_width(ui);
+    let export = Rect::from_min_size(pos2(top.max.x - 14.0 - sw, top.center().y - 16.0), vec2(sw, 32.0));
+    export_button(app, ui, export);
     // Play presents; its chevron opens the play menu (present, or preview in a pane).
-    let play = Rect::from_min_size(pos2(share.min.x - 50.0, top.center().y - 14.0), vec2(42.0, 28.0));
+    let play = Rect::from_min_size(pos2(export.min.x - 50.0, top.center().y - 14.0), vec2(42.0, 28.0));
     let (tri_r, chev_r) =
         (Rect::from_min_max(play.min, pos2(play.max.x - 16.0, play.max.y)), Rect::from_min_max(pos2(play.max.x - 16.0, play.min.y), play.max));
     let present_keys = crate::toolbar::pretty_shortcut(crate::shortcuts::shortcut("proto.present").unwrap_or(""));
@@ -196,7 +198,6 @@ pub fn right_panel(app: &mut FigApp, ui: &mut Ui) {
     let present_icon = Rect::from_center_size(play.center() - vec2(7.0, 0.0), vec2(16.0, 16.0));
     icons::paint(ui.painter(), present_icon, Icon::Preview, t.icon);
     icons::paint(ui.painter(), Rect::from_center_size(play.center() + vec2(12.0, 0.0), vec2(10.0, 10.0)), Icon::Chevron, t.icon_secondary);
-    crate::live::people_bar(app, ui, Rect::from_min_max(pos2(top.min.x + 12.0, top.min.y), pos2(play.min.x - 6.0, top.max.y)));
     if presp.clicked() {
         app.run("proto.present", json!({}));
     }

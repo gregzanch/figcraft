@@ -19,10 +19,31 @@ concurrency:
 
 jobs:
   lint:
-    # Intentionally tracked at @main (not SHA-pinned) so org-wide CI improvements, security fixes, and build optimizations propagate without PR churn across all craftapp repos.
-    uses: storytold/craft-common-actions/.github/workflows/packaging-lint.yml@main
-    with:
-      extra-checks-script: packaging/check-app-specific.sh
+    # Run here rather than through the suite's shared packaging lint, which requires each app's
+    # postinst.sh to be the shared copy: that one adds a package repository, and FigCraft's doesn't.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the metadata checkers
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends desktop-file-utils appstream shellcheck python3-yaml
+      - name: Shell scripts
+        run: git ls-files -z 'packaging/*.sh' packaging/linux/AppRun | xargs -0 shellcheck -x --severity=warning
+      - name: Desktop entry and AppStream metadata
+        run: |
+          desktop-file-validate packaging/linux/ai.storyteller.figcraft.desktop
+          sed -e 's/@VERSION@/0.0.0/' -e 's/@DATE@/2026-01-01/' packaging/linux/ai.storyteller.figcraft.metainfo.xml.in >"$RUNNER_TEMP/figcraft.metainfo.xml"
+          appstreamcli validate --no-net "$RUNNER_TEMP/figcraft.metainfo.xml"
+      - name: FigCraft's own checks
+        run: bash packaging/check-app-specific.sh
 
   freebsd-layout:
     # The FreeBSD package layout, with stub binaries standing in for the build: RFC-0018 rule 1.9

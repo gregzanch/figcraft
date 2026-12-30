@@ -53,7 +53,6 @@ pub fn show(app: &mut FigApp, ctx: &egui::Context, canvas: Rect) {
         ctx.request_repaint_after(Duration::from_millis(left % 1000 + 5));
     }
     let vote = vote_view(app);
-    let editable = app.session.active_read_only().is_none();
     let hidden = app.session.ds().is_ok_and(|d| d.view.ui_hidden);
     let t = Tokens::get(ctx);
     egui::Area::new(egui::Id::unique("board_facilitate"))
@@ -70,35 +69,28 @@ pub fn show(app: &mut FigApp, ctx: &egui::Context, canvas: Rect) {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
-                        timer_part(app, ui, timer, now, editable, &t);
+                        timer_part(app, ui, timer, now, &t);
                         ui.add_space(4.0);
                         ui.separator();
                         ui.add_space(4.0);
-                        vote_part(app, ui, vote, editable, &t);
-                        // The right panel, with its people and Share button, is hidden until asked
-                        // for (and while the interface is minimized with nothing selected): they
-                        // show here whenever it isn't drawn (it draws before the canvas), but not
-                        // while the whole interface is hidden.
+                        vote_part(app, ui, vote, &t);
+                        // The right panel, with its Export button, is hidden until asked for (and
+                        // while the interface is minimized with nothing selected): its buttons show
+                        // here whenever it isn't drawn (it draws before the canvas), but not while
+                        // the whole interface is hidden.
                         if !hidden && app.ui.right_panel_rect.is_none() {
                             ui.add_space(4.0);
                             ui.separator();
                             ui.add_space(4.0);
-                            people_and_share(app, ui);
+                            panel_and_export(app, ui);
                         }
                     });
                 });
         });
 }
 
-/// The pill's end while the board's panel is hidden: you and the others in the session, the
-/// Design panel's button and Share.
-fn people_and_share(app: &mut FigApp, ui: &mut Ui) {
-    /// Avatars shown before the rest fold into a count.
-    const AVATARS: usize = 5;
-    let others = app.session.live().peers.len().min(AVATARS);
-    let w = crate::live::people_width(app, ui.ctx(), others);
-    let (people, _) = ui.allocate_exact_size(vec2(w, CELL), egui::Sense::hover());
-    crate::live::people_bar(app, ui, people);
+/// The pill's end while the board's panel is hidden: the Design panel's button and Export.
+fn panel_and_export(app: &mut FigApp, ui: &mut Ui) {
     let tip = crate::shortcuts::tip(tr("Design panel"), "view.design");
     if icons::button(ui, Icon::Panels, CELL, false, tip).clicked() {
         // A narrow window shows one side panel at a time, opened as its own Design button does.
@@ -114,16 +106,14 @@ fn people_and_share(app: &mut FigApp, ui: &mut Ui) {
         }
     }
     ui.add_space(4.0);
-    let (share, _) = ui.allocate_exact_size(vec2(crate::right::share_width(ui), CELL), egui::Sense::hover());
-    crate::right::share_button(app, ui, share);
+    let (export, _) = ui.allocate_exact_size(vec2(crate::right::export_width(ui), CELL), egui::Sense::hover());
+    crate::right::export_button(app, ui, export);
 }
 
-fn timer_part(app: &mut FigApp, ui: &mut Ui, timer: Option<BoardTimer>, now: u64, editable: bool, t: &Tokens) {
+fn timer_part(app: &mut FigApp, ui: &mut Ui, timer: Option<BoardTimer>, now: u64, t: &Tokens) {
     let Some(timer) = timer else {
         let resp = icons::button(ui, Icon::Timer, CELL, false, tr("Timer"));
-        if editable {
-            timer_popup(app, &resp);
-        }
+        timer_popup(app, &resp);
         return;
     };
     let state = facilitate::timer_state(Some(timer), now);
@@ -143,9 +133,6 @@ fn timer_part(app: &mut FigApp, ui: &mut Ui, timer: Option<BoardTimer>, now: u64
     ui.add_space(2.0);
     // Your own music, whoever runs the timer.
     crate::timer_music::button(app, ui, CELL);
-    if !editable {
-        return;
-    }
     let (icon, tip, action) = match timer {
         BoardTimer::Paused { .. } => (Icon::Play, tr("Resume"), "resume"),
         BoardTimer::Running { .. } => (Icon::Pause, tr("Pause"), "pause"),
@@ -195,13 +182,11 @@ fn timer_popup(app: &mut FigApp, anchor: &egui::Response) {
     });
 }
 
-fn vote_part(app: &mut FigApp, ui: &mut Ui, vote: VoteView, editable: bool, t: &Tokens) {
+fn vote_part(app: &mut FigApp, ui: &mut Ui, vote: VoteView, t: &Tokens) {
     match vote {
         VoteView::Off { results } => {
             let resp = icons::button(ui, Icon::Vote, CELL, false, tr("Voting session"));
-            if editable {
-                vote_popup(app, &resp);
-            }
+            vote_popup(app, &resp);
             // Earlier votes' results stay in the file until deleted.
             if results {
                 let resp = widgets::button(ui, tr("Results"), false, true);
@@ -209,7 +194,7 @@ fn vote_part(app: &mut FigApp, ui: &mut Ui, vote: VoteView, editable: bool, t: &
                     // Opening shows the latest vote's results.
                     ui.data_mut(|d| d.remove::<usize>(egui::Id::unique("board_vote_session")));
                 }
-                results_popup(app, &resp, editable);
+                results_popup(app, &resp);
             }
         }
         VoteView::Running { left, prompt } => {
@@ -228,7 +213,7 @@ fn vote_part(app: &mut FigApp, ui: &mut Ui, vote: VoteView, editable: bool, t: &
             }
             ui.label(RichText::new(trn("{n} votes left", left as usize, &[])).font(regular(12.0)).color(t.text)).on_hover_text(hint);
             ui.add_space(4.0);
-            if editable && widgets::button(ui, tr("End vote"), true, true).clicked() {
+            if widgets::button(ui, tr("End vote"), true, true).clicked() {
                 app.run("board.vote", json!({"action": "end"}));
             }
         }
@@ -286,7 +271,7 @@ fn vote_popup(app: &mut FigApp, anchor: &egui::Response) {
 /// Ended votes' results, newest first with arrows to earlier ones: each object, most votes first,
 /// with who voted for it (a click on a row selects the object). Clear takes the results on the
 /// board off it; Delete removes the results shown from the file.
-fn results_popup(app: &mut FigApp, anchor: &egui::Response, editable: bool) {
+fn results_popup(app: &mut FigApp, anchor: &egui::Response) {
     // It stays open while you step through votes, pick objects or delete results.
     crate::right::menu_popup(anchor).width(260.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         // Built only while it shows.
@@ -310,9 +295,7 @@ fn results_popup(app: &mut FigApp, anchor: &egui::Response, editable: bool) {
         for row in &session.rows {
             result_row(app, ui, row, secondary);
         }
-        if editable {
-            results_footer(app, ui, session);
-        }
+        results_footer(app, ui, session);
     });
 }
 

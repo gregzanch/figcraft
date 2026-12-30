@@ -309,7 +309,7 @@ fn contributors_in(ui: &mut egui::Ui, contributors: &[Contributor], total_commit
             ui.spacing_mut().interact_size.y = 0.0;
             ui.horizontal_wrapped(|ui| {
                 for c in &list {
-                    link(ui, c, v.names);
+                    name(ui, c, v.names);
                 }
             });
         });
@@ -325,8 +325,8 @@ fn table_height(ui: &egui::Ui, rows: usize) -> f32 {
     (TABLE_HEADER_H + body).min(LIST_HEIGHT)
 }
 
-fn link(ui: &mut egui::Ui, c: &Contributor, names: NameMode) -> egui::Response {
-    ui.hyperlink_to(c.name(names), format!("https://github.com/{}", c.login)).on_hover_text(c.summary())
+fn name(ui: &mut egui::Ui, c: &Contributor, names: NameMode) -> egui::Response {
+    ui.label(c.name(names)).on_hover_text(c.summary())
 }
 
 fn text_width(ui: &egui::Ui, text: &str, font: &egui::FontId) -> f32 {
@@ -440,7 +440,7 @@ fn table(ui: &mut egui::Ui, list: &[&Contributor], v: &mut View, height: f32) {
                 let Some(c) = list.get(row.index()) else { return };
                 row.col(|ui| {
                     ui.add_space(CELL_PAD);
-                    link(ui, c, names);
+                    name(ui, c, names);
                 });
                 for k in SortKey::ALL.into_iter().skip(1) {
                     row.col(|ui| cell(ui, k.numeric(), &k.cell(c)));

@@ -20,7 +20,7 @@ fn on_a_dark_page_in_white(mut s: Session) -> Ui {
 
 /// The fills of the filled circles drawn of radius `r`.
 fn circles(out: &egui::FullOutput, r: f32) -> Vec<Color32> {
-    crate::live_tests::flat(&out.shapes)
+    crate::test_view::flat(&out.shapes)
         .into_iter()
         .filter_map(|s| match s {
             Shape::Circle(c) if (c.radius - r).abs() < 0.01 && c.fill != Color32::TRANSPARENT => Some(c.fill),
@@ -62,7 +62,7 @@ fn a_selected_width_point_has_a_heavier_outline_than_the_handles_beside_it() {
     u.frame(vec![]);
     let out = u.frame_output(vec![]);
     let outlines = |r: f32| -> Vec<f32> {
-        crate::live_tests::flat(&out.shapes)
+        crate::test_view::flat(&out.shapes)
             .into_iter()
             .filter_map(|s| match s {
                 Shape::Circle(c) if (c.radius - r).abs() < 0.01 && c.stroke.width > 0.0 => Some(c.stroke.width),
@@ -113,7 +113,7 @@ fn a_progressive_blurs_filled_end_stands_apart_from_its_hollow_start_in_a_white_
 #[test]
 fn a_progressive_blurs_ends_differ_by_their_outlines_in_a_near_white_accent() {
     let out = blur_ends("#000000", "#D0D0D0");
-    let edges: Vec<f32> = crate::live_tests::flat(&out.shapes)
+    let edges: Vec<f32> = crate::test_view::flat(&out.shapes)
         .into_iter()
         .filter_map(|s| match s {
             Shape::Circle(c) if (c.radius - 5.0).abs() < 0.01 && c.stroke.width > 0.0 => Some(c.stroke.width),
@@ -140,7 +140,7 @@ fn painted_in_white_on_a_dark_page(draw: impl FnOnce(&egui::Painter, &crate::the
         }
     });
     out.textures_delta.clear();
-    crate::live_tests::flat(&out.shapes)
+    crate::test_view::flat(&out.shapes)
 }
 
 /// The colours of the line segments drawn.
@@ -186,7 +186,7 @@ fn the_draft_comment_bubble_shows_on_a_page_of_the_accents_own_grey() {
             crate::canvas::comments::paint_draft(ui.painter(), egui::Rect::from_min_size(egui::pos2(40.0, 40.0), egui::vec2(28.0, 28.0)), ground);
         });
         out.textures_delta.clear();
-        let shapes = crate::live_tests::flat(&out.shapes);
+        let shapes = crate::test_view::flat(&out.shapes);
         let shows = shapes.iter().any(|s| match s {
             Shape::Rect(r) => (r.fill.a() == 255 && ratio(r.fill, grey) >= 3.0) || (r.stroke.width > 0.0 && ratio(r.stroke.color, grey) >= 3.0),
             _ => false,

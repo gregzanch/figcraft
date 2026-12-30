@@ -4,7 +4,6 @@
 use figcraft_doc::*;
 use serde_json::{Value, json};
 
-use crate::agent::AgentModel;
 use crate::components::tests::{ex, idv};
 use crate::{EngineError, Session};
 
@@ -62,9 +61,8 @@ fn a_document_named_by_the_app_is_renamed() {
     let mut s = Session::new();
     let doc = idv(&ex(&mut s, "node.create", json!({"type": "document", "markdown": "# Release notes"})));
     assert!(name(&s, doc).starts_with("Document"), "{}", name(&s, doc));
-    s.agent_model = AgentModel::Ready;
-    let v = ex(&mut s, "object.renameFromContent", json!({"ids": [doc]}));
-    assert_eq!(v["sent"], json!(1));
+    let v = ex(&mut s, "object.renameFromContent", json!({"ids": [doc], "list": true}));
+    assert_eq!(v["renameable"], json!(1));
     ex(&mut s, "object.renameFromContent", json!({"ids": [doc], "names": {doc.0.to_string(): "Release notes"}}));
     assert_eq!(name(&s, doc), "Release notes");
 }
@@ -102,76 +100,6 @@ fn the_listing_marks_default_names_only_and_lists_instance_contents_as_context()
     assert_eq!(instance["component"], json!("Button"));
     let text = v["layers"].as_array().unwrap().iter().find(|l| l["id"] == json!(c.text.0)).unwrap();
     assert_eq!(text["text"], json!("Sign in"));
-}
-
-#[test]
-fn without_a_model_the_command_says_so_and_changes_nothing() {
-    let mut s = Session::new();
-    let c = card(&mut s);
-    let depth = s.undo_depth().0;
-    let err = s.execute("object.renameFromContent", &json!({"ids": [c.frame]})).unwrap_err();
-    assert!(matches!(&err, EngineError::Disabled(_, why) if why.contains("no AI model")), "{err}");
-    assert!(s.ui_requests.iter().all(|r| r.kind != "agent.renameLayers"));
-    assert_eq!(s.undo_depth().0, depth);
-
-    s.agent_model = AgentModel::Busy;
-    let err = s.execute("object.renameFromContent", &json!({"ids": [c.frame]})).unwrap_err();
-    assert!(matches!(&err, EngineError::Disabled(_, why) if why.contains("already being renamed")), "{err}");
-
-    s.agent_model = AgentModel::ToolsOnly;
-    let err = s.execute("object.renameFromContent", &json!({"ids": [c.frame]})).unwrap_err();
-    assert!(matches!(&err, EngineError::Disabled(_, why) if why.contains("command-line agent")), "{err}");
-    assert!(s.ui_requests.iter().all(|r| r.kind != "agent.renameLayers"));
-}
-
-#[test]
-fn with_a_model_the_request_goes_to_the_agent_tab() {
-    let mut s = Session::new();
-    let c = card(&mut s);
-    s.agent_model = AgentModel::Ready;
-    let v = ex(&mut s, "object.renameFromContent", json!({"ids": [c.frame]}));
-    assert_eq!(v["sent"], json!(2));
-    let req = s.ui_requests.iter().find(|r| r.kind == "agent.renameLayers").expect("a request for the Agent tab");
-    assert_eq!(req.data["ids"], json!([c.frame.0]));
-    assert!(listed(&req.data).contains(&(c.rect.0, true)));
-    let guid = s.doc().unwrap().node(c.rect).unwrap().guid.to_string();
-    assert_eq!(req.data["guids"][c.rect.0.to_string()], json!(guid), "each layer to rename by its lasting token");
-}
-
-#[test]
-fn a_file_behind_the_tab_in_front_is_not_sent_to_the_model() {
-    let mut s = Session::new();
-    let c = card(&mut s);
-    let back = s.ds().unwrap().uid;
-    ex(&mut s, "file.new", json!({}));
-    let front = s.ds().unwrap().uid;
-    s.agent_model = AgentModel::Ready;
-    let forward = s.bring_forward(&json!(back)).unwrap();
-    let err = s.execute("object.renameFromContent", &json!({"ids": [c.frame]})).unwrap_err();
-    // Names of the caller's own still apply there.
-    let named = s.execute("object.renameFromContent", &json!({"ids": [c.frame], "names": {c.rect.0.to_string(): "Card background"}}));
-    s.put_back(forward);
-    assert!(matches!(&err, EngineError::Disabled(_, why) if why.contains("file in front")), "{err}");
-    assert!(s.ui_requests.iter().all(|r| r.kind != "agent.renameLayers"), "nothing sent");
-    assert!(named.is_ok(), "{named:?}");
-    assert_eq!(s.ds().unwrap().uid, front, "the user's tab is back");
-
-    // The file in front, brought forward by name, is sent.
-    let forward = s.bring_forward(&json!(front)).unwrap();
-    let page = s.page().unwrap();
-    let frame = add(&mut s, page, NodeKind::Frame, "Frame 4");
-    let sent = s.execute("object.renameFromContent", &json!({"ids": [frame]}));
-    s.put_back(forward);
-    assert!(sent.is_ok(), "{sent:?}");
-}
-
-#[test]
-fn a_selection_with_only_hand_given_names_is_refused() {
-    let mut s = Session::new();
-    let c = card(&mut s);
-    s.agent_model = AgentModel::Ready;
-    let err = s.execute("object.renameFromContent", &json!({"ids": [c.hand, c.text]})).unwrap_err();
-    assert!(matches!(&err, EngineError::Disabled(_, why) if why.contains("default name")), "{err}");
 }
 
 #[test]
@@ -249,13 +177,6 @@ fn names_that_reach_an_earlier_version_on_screen_leave_the_file_and_its_history_
     assert!(matches!(&err, EngineError::Disabled(_, why) if why.contains("earlier version")), "{err}");
     assert!(std::sync::Arc::ptr_eq(&s.ds().unwrap().doc, &shown), "the version shown is as it was");
     assert_eq!(history(&s), before, "no undo step, and redo kept");
-
-    // Nor is the model asked while the version is shown: its names couldn't be applied.
-    s.agent_model = AgentModel::Ready;
-    let err = s.execute("object.renameFromContent", &json!({"ids": [c.frame]})).unwrap_err();
-    assert!(matches!(&err, EngineError::Disabled(_, why) if why.contains("earlier version")), "{err}");
-    assert!(s.ui_requests.iter().all(|r| r.kind != "agent.renameLayers"), "nothing sent");
-    assert_eq!(history(&s), before);
 
     ex(&mut s, "version.exitPreview", json!({}));
     assert_eq!(name(&s, c.rect), "Rectangle 3");
@@ -451,33 +372,33 @@ fn text_named_after_its_words_and_names_given_by_hand_are_kept_even_when_they_lo
 }
 
 #[test]
-fn without_a_model_a_selection_of_custom_names_still_hears_about_the_model() {
-    let mut s = Session::new();
-    let c = card(&mut s);
-    let err = s.execute("object.renameFromContent", &json!({"ids": [c.hand, c.text]})).unwrap_err();
-    assert!(matches!(&err, EngineError::Disabled(_, why) if why.contains("no AI model")), "{err}");
-}
-
-#[test]
-fn every_default_named_layer_of_a_large_selection_is_sent_and_a_larger_one_refused() {
+fn every_default_named_layer_of_a_large_selection_is_listed_and_a_larger_one_refused() {
     use crate::cmd::edit::rename_content::MAX_RENAMED;
     let mut s = Session::new();
     let page = s.page().unwrap();
     let frame = add(&mut s, page, NodeKind::Frame, "Frame 1");
     let rects: Vec<NodeId> = (0..400).map(|i| add(&mut s, frame, NodeKind::Rectangle, &format!("Rectangle {i}"))).collect();
-    s.agent_model = AgentModel::Ready;
-    ex(&mut s, "object.renameFromContent", json!({"ids": [frame]}));
-    let req = s.ui_requests.iter().find(|r| r.kind == "agent.renameLayers").unwrap();
-    let sent = listed(&req.data);
-    assert!(rects.iter().all(|r| sent.contains(&(r.0, true))), "the last layers are sent too");
+    let v = ex(&mut s, "object.renameFromContent", json!({"ids": [frame], "list": true}));
+    let sent = listed(&v);
+    assert!(rects.iter().all(|r| sent.contains(&(r.0, true))), "the last layers are listed too");
 
     let big = add(&mut s, page, NodeKind::Frame, "Frame 2");
     for i in 0..=MAX_RENAMED {
         add(&mut s, big, NodeKind::Rectangle, &format!("Rectangle {i}"));
     }
     let depth = s.undo_depth().0;
-    let err = s.execute("object.renameFromContent", &json!({"ids": [big]})).unwrap_err();
+    let err = s.execute("object.renameFromContent", &json!({"ids": [big], "list": true})).unwrap_err();
     assert!(matches!(&err, EngineError::Disabled(_, why) if why.contains(&MAX_RENAMED.to_string())), "{err}");
     assert_eq!(s.undo_depth().0, depth);
-    assert!(s.ui_requests.iter().filter(|r| r.kind == "agent.renameLayers").count() == 1, "nothing was sent for the refused one");
+}
+
+#[test]
+fn without_names_or_list_it_says_what_to_pass_and_changes_nothing() {
+    let mut s = Session::new();
+    let c = card(&mut s);
+    let depth = s.undo_depth().0;
+    let err = s.execute("object.renameFromContent", &json!({"ids": [c.frame]})).unwrap_err();
+    assert!(matches!(&err, EngineError::BadParams { msg, .. } if msg.contains("`names`")), "{err}");
+    assert!(s.ui_requests.is_empty(), "the window is asked for nothing");
+    assert_eq!(s.undo_depth().0, depth);
 }

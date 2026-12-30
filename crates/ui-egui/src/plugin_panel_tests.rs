@@ -365,16 +365,6 @@ fn a_panel_closed_by_an_earlier_callback_in_the_frame_is_not_called() {
     assert!(u.app.ui.toast.is_none(), "no error for the closed panel: {:?}", u.app.ui.toast);
 }
 
-#[test]
-fn a_remote_edit_wakes_the_idle_detached_window_whose_panel_it_concerns() {
-    remote_change_in_a_detached_window(false);
-}
-
-#[test]
-fn a_remote_widget_deletion_closes_its_panel_and_wakes_the_idle_detached_window() {
-    remote_change_in_a_detached_window(true);
-}
-
 /// A widget plugin (API 16) whose click on `open` shows a panel and whose other calls draw it.
 fn widget_module() -> Vec<u8> {
     const INPUT: usize = 100_000;
@@ -438,102 +428,6 @@ fn a_widget_s_panel_shows_only_with_the_widget_s_own_file() {
     assert!(!shown(&mut u), "the panel hides while the copy's file shows");
     u.app.run("doc.switch", json!({"index": 0})).unwrap();
     assert!(shown(&mut u), "and shows again with the widget's file");
-}
-
-/// A collaborator renames a layer (or, with `widget`, deletes the widget whose panel is open) in
-/// the file an idle detached window shows: the window is woken to deliver it (or to stop showing
-/// the closed panel).
-fn remote_change_in_a_detached_window(widget: bool) {
-    use figcraft_engine::figcraft_collab::message::{ClientMsg, ServerMsg};
-    use figcraft_engine::figcraft_collab::{Client, Limits, Outgoing, Server};
-    use figcraft_engine::live::Event;
-
-    let (mut h, rect) = crate::live_tests::Harness::new();
-    let id = "org.test.widget";
-    let target = if widget {
-        let manifest = json!({"id": id, "name": "Widget test", "main": "w.wasm", "api": 16, "widget": true, "permissions": {"access": "write"}});
-        let wasm = base64::engine::general_purpose::STANDARD.encode(widget_module());
-        h.app.session.execute("plugin.import", &json!({"manifest": manifest, "wasm": wasm})).unwrap();
-        let placed = h.app.session.execute("widget.insert", &json!({"plugin": id, "x": 0, "y": 0})).unwrap()["id"].clone();
-        serde_json::from_value(placed).unwrap()
-    } else {
-        rect
-    };
-    h.joined();
-    // Hana stays connected to change the document later.
-    let mut server = Server::new(h.app.session.doc().unwrap().clone(), "", Limits::default());
-    let ClientMsg::Hello(host) = Client::hello("f", "", "Hana", "") else { panic!("no hello") };
-    let (hana_id, outs) = server.join(host).unwrap();
-    let Some(Outgoing::To(_, welcome)) = outs.into_iter().next() else { panic!("no welcome") };
-    let mut hana = Client::join(welcome).unwrap();
-    let ClientMsg::Hello(me) = Client::hello("f", "", "Ada", "") else { panic!("no hello") };
-    let (_, outs) = server.join(me).unwrap();
-    let w = outs.into_iter().find_map(|o| if let Outgoing::To(_, w @ ServerMsg::Welcome { .. }) = o { Some(w) } else { None }).unwrap();
-    h.send(vec![Event::Sync(w)]);
-    h.frames(2);
-    assert!(h.app.session.live_shared());
-
-    let shared = h.app.session.ds().unwrap().uid;
-    if widget {
-        h.app.session.execute("widget.click", &json!({"id": target, "target": "open"})).unwrap();
-        assert!(h.app.session.plugins.panel(id).is_some());
-    } else {
-        open_panel(&mut h.app.session, 16);
-    }
-    h.ctx.set_embed_viewports(false);
-    let win = crate::windows::open(&mut h.app, &h.ctx, None, None, None).unwrap();
-    let other = h.app.session.ds().unwrap().uid;
-    crate::windows::take_tabs(&mut h.app, win, &[shared, other], Some(shared));
-    let vp = crate::windows::viewport(win);
-    let woken = |out: &egui::FullOutput| out.viewport_output.get(&vp).is_some_and(|v| v.repaint_delay.is_zero());
-    h.frames(2);
-    assert!(!woken(&h.frame_output(vec![])), "the detached window is idle");
-
-    let mut changed = hana.document().clone();
-    if widget {
-        changed.remove(target).unwrap();
-    } else {
-        changed.node_mut(target).unwrap().name = "Renamed".into();
-    }
-    let batch = hana.edit(&changed).unwrap().unwrap();
-    for o in server.receive(hana_id, batch) {
-        if let Outgoing::All(m @ ServerMsg::Changes(_)) = o {
-            h.send(vec![Event::Sync(m)]);
-        }
-    }
-    assert!(woken(&h.frame_output(vec![])), "the collaborator's edit wakes the window that shows it");
-    let ds = h.app.session.docs.iter().find(|d| d.uid == shared).unwrap();
-    if widget {
-        assert!(ds.doc.node(target).is_none());
-        assert!(h.app.session.plugins.panel(id).is_none(), "the panel closed without a callback");
-    } else {
-        assert_eq!(ds.doc.node(target).unwrap().name, "Renamed");
-    }
-}
-
-#[test]
-fn a_remote_archive_closes_the_branch_panel_before_the_next_frame() {
-    use figcraft_engine::figcraft_collab::message::{BranchEvent, BranchStatus, ServerMsg};
-    use figcraft_engine::live::Event;
-
-    let (mut h, _) = crate::live_tests::Harness::new();
-    h.joined();
-    h.sync();
-    let branch = h.app.run("branch.create", json!({"name": "Draft"})).unwrap();
-    let opening = h.app.session.ds().unwrap().uid;
-    open_panel(&mut h.app.session, 16);
-    h.ctx.set_embed_viewports(false);
-    let win = crate::windows::open(&mut h.app, &h.ctx, None, None, None).unwrap();
-    let other = h.app.session.ds().unwrap().uid;
-    crate::windows::take_tabs(&mut h.app, win, &[opening, other], Some(opening));
-
-    let archived = BranchEvent::State { id: branch["id"].as_str().unwrap().into(), author: 1, rev: 1, status: BranchStatus::Archived };
-    h.send(vec![Event::Sync(ServerMsg::Branch(Box::new(archived)))]);
-    h.app.session.live_poll();
-    assert!(!h.app.session.docs.iter().any(|d| d.uid == opening));
-    assert!(h.app.session.plugins.panel("org.test.panel").is_none());
-    h.frames(2);
-    assert_eq!(h.app.windows.of(other), win);
 }
 
 #[test]

@@ -1,9 +1,8 @@
-//! A component's documentation link opens through the platform's opener (which isolates the new
-//! tab in the browser build), and only when it passes the check that setting one does: a link
-//! from a shared file or library that isn't an http(s) link the browser can open asks for nothing.
-//! Driven headless through the panels: the Design panel's field sets a link and refuses a non-web
-//! one, and a set's link opens from an instance of its variant, from Dev Mode and from the Assets
-//! panel's menu.
+//! A component's documentation link goes to the clipboard (the app opens no web page), and only when
+//! it passes the check that setting one does: a link from a shared file or library that isn't an
+//! http(s) link copies nothing. Driven headless through the panels: the Design panel's field sets a
+//! link and refuses a non-web one, and a set's link is copied from an instance of its variant, from
+//! Dev Mode and from the Assets panel's menu.
 
 use std::sync::{Arc, Mutex};
 
@@ -12,35 +11,35 @@ use figcraft_doc::NodeId;
 use figcraft_engine::Session;
 use serde_json::{Value, json};
 
-use crate::component_panel::open_docs;
+use crate::component_panel::copy_docs;
 use crate::component_swap_default_tests::{centre, click, tree};
 use crate::layers_drag_tests::Ui;
-use crate::live_tests::{flat, has_text, texts};
+use crate::test_view::{flat, has_text, texts};
 use crate::{FigApp, Services};
 
 const URL: &str = "https://design.example.com/button";
 const VIEW: &str = "View documentation";
 
-/// Records every URL the app asks the platform to open.
+/// Records every text the app copies.
 #[derive(Default, Clone)]
-struct Opened(Arc<Mutex<Vec<String>>>);
+struct Copied(Arc<Mutex<Vec<String>>>);
 
-impl Services for Opened {
-    fn open_url(&mut self, url: &str) {
+impl Services for Copied {
+    fn clipboard_set_text(&mut self, url: &str) {
         self.0.lock().unwrap().push(url.to_string());
     }
 }
 
 #[test]
-fn a_documentation_link_opens_through_the_platform_and_only_a_web_link() {
-    let opened = Opened::default();
-    let mut app = FigApp::new(Session::new(), Box::new(opened.clone()));
+fn a_documentation_link_is_copied_and_only_a_web_link() {
+    let copied = Copied::default();
+    let mut app = FigApp::new(Session::new(), Box::new(copied.clone()));
     for refused in ["javascript:alert(1)", "mailto:design@example.com", "file:///C:/x", "https://exa|mple.com", "https://", ""] {
-        open_docs(&mut app, refused);
+        copy_docs(&mut app, refused);
     }
-    assert!(opened.0.lock().unwrap().is_empty(), "{:?}", opened.0.lock().unwrap());
-    open_docs(&mut app, " https://design.example.com/button#usage ");
-    assert_eq!(*opened.0.lock().unwrap(), ["https://design.example.com/button#usage"]);
+    assert!(copied.0.lock().unwrap().is_empty(), "{:?}", copied.0.lock().unwrap());
+    copy_docs(&mut app, " https://design.example.com/button#usage ");
+    assert_eq!(*copied.0.lock().unwrap(), ["https://design.example.com/button#usage"]);
 }
 
 fn idv(v: Value) -> NodeId {
@@ -49,7 +48,7 @@ fn idv(v: Value) -> NodeId {
 
 /// A "Button" set of two variants and an instance of the second, with `url` on the set; the app
 /// runs headless, its links going to the returned recorder.
-fn button_set(url: &str) -> (Ui, Opened, NodeId, NodeId) {
+fn button_set(url: &str) -> (Ui, Copied, NodeId, NodeId) {
     let mut s = Session::new();
     let mut v = Vec::new();
     for (i, name) in ["State=Default", "State=Hover"].into_iter().enumerate() {
@@ -60,9 +59,9 @@ fn button_set(url: &str) -> (Ui, Opened, NodeId, NodeId) {
     s.execute("node.set", &json!({"id": set, "props": {"name": "Button", "docsUrl": url}})).unwrap();
     let inst = idv(s.execute("instance.create", &json!({"component": v[1], "x": 0, "y": 300})).unwrap());
     let mut u = Ui::new(s);
-    let opened = Opened::default();
-    u.app.services = Box::new(opened.clone());
-    (u, opened, set, inst)
+    let copied = Copied::default();
+    u.app.services = Box::new(copied.clone());
+    (u, copied, set, inst)
 }
 
 fn select(u: &mut Ui, ids: &[NodeId]) {
@@ -101,7 +100,7 @@ fn type_link(u: &mut Ui, text: &str) {
 
 #[test]
 fn the_design_panel_sets_a_link_refuses_a_non_web_one_and_opens_it() {
-    let (mut u, opened, set, _) = button_set("");
+    let (mut u, copied, set, _) = button_set("");
     select(&mut u, &[set]);
     assert!(!has_text(&flat(&u.frame_output(vec![]).shapes), VIEW), "no link to open before one is set");
     type_link(&mut u, "ftp://design.example.com/button");
@@ -110,21 +109,21 @@ fn the_design_panel_sets_a_link_refuses_a_non_web_one_and_opens_it() {
     type_link(&mut u, URL);
     assert_eq!(docs_url(&u, set), URL);
     click_view(&mut u);
-    assert_eq!(*opened.0.lock().unwrap(), [URL]);
+    assert_eq!(*copied.0.lock().unwrap(), [URL]);
 }
 
 /// The set's link shows on an instance of its variant in the Design panel and Dev Mode, and in the
 /// Assets panel's menu for the set, and opens from each.
 #[test]
 fn a_sets_link_opens_from_an_instance_dev_mode_and_the_assets_panel() {
-    let (mut u, opened, _, inst) = button_set(URL);
+    let (mut u, copied, _, inst) = button_set(URL);
     select(&mut u, &[inst]);
     click_view(&mut u);
     u.app.ui.right_tab = crate::RightTab::Inspect;
     u.frame(vec![]);
     assert!(has_text(&flat(&u.frame_output(vec![]).shapes), "Component documentation"));
     click_view(&mut u);
-    assert_eq!(opened.0.lock().unwrap().len(), 2, "{:?}", opened.0.lock().unwrap());
+    assert_eq!(copied.0.lock().unwrap().len(), 2, "{:?}", copied.0.lock().unwrap());
 
     // Nothing selected, so the only link drawn is the one in the tile's menu.
     select(&mut u, &[]);
@@ -145,5 +144,5 @@ fn a_sets_link_opens_from_an_instance_dev_mode_and_the_assets_panel() {
         ]);
     }
     click_view(&mut u);
-    assert_eq!(*opened.0.lock().unwrap(), [URL, URL, URL]);
+    assert_eq!(*copied.0.lock().unwrap(), [URL, URL, URL]);
 }

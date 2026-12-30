@@ -273,7 +273,7 @@ fn a_track_shows_on_its_row_with_an_accent_the_colour_of_the_timeline() {
         let out = u.frame_output(vec![]);
         let t = Tokens::get(&u.ctx);
         assert!(!t.dark && t.accent == panel, "the accent is the timeline's colour");
-        let shapes = crate::live_tests::flat(&out.shapes);
+        let shapes = crate::test_view::flat(&out.shapes);
         let row_bg = shapes.iter().find_map(|s| match s {
             egui::Shape::Rect(x) if x.rect.width() > 1000.0 && (x.rect.center().y - r.center().y).abs() < 2.0 && x.rect.height() < 30.0 => {
                 Some(x.fill)

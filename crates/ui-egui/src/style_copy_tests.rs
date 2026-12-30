@@ -11,7 +11,7 @@ use figcraft_engine::Session;
 use serde_json::json;
 
 use crate::layers_drag_tests::Ui;
-use crate::live_tests::{flat, text_center, texts};
+use crate::test_view::{flat, text_center, texts};
 use crate::{Services, TextFuture};
 
 /// The test machine's system clipboard.

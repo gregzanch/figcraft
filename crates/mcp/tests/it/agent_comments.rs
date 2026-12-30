@@ -1,4 +1,4 @@
-//! An agent attached over MCP comments under its own name (#1414): the client's name from
+//! An agent connected over MCP comments under its own name (#1414): the client's name from
 //! `initialize` (`clientInfo.title`, else `.name`), marked as an agent's, or "AI agent".
 
 use figcraft_mcp::Server;

@@ -219,8 +219,6 @@ pub static KEYS: &[Binding] = &[
     k(Essential, "file.close", &["Cmd+W"]),
     k(Essential, "file.reopenClosed", &["Shift+Cmd+T"]),
     k(Essential, "edit.findReplace", &["Cmd+F"]),
-    // In a live session.
-    k(Essential, "collab.cursorChat", &["/"]),
     // Ctrl+Alt+P is Pixel preview on Windows and Linux here.
     k(Essential, "plugins.runLast", &["Alt+Cmd+P"]).win(&["Ctrl+Alt+Shift+P"]),
     // Tools
@@ -264,7 +262,6 @@ pub static KEYS: &[Binding] = &[
     k(View, "view.outlines", &["Shift+Cmd+O"]),
     k(View, "view.pixelPreview", &["Ctrl+P"]).win(&["Ctrl+Alt+P"]),
     k(View, "view.comments", &["Shift+C"]),
-    k(View, "view.multiplayerCursors", &["Alt+Cmd+\\"]),
     k(View, "view.snapPixel", &["Shift+Cmd+'"]),
     // Windows: one help-center article writes Ctrl+1, another Alt+1; both open it there.
     k(View, "view.layers", &["Alt+1"]).win(&["Alt+1", "Ctrl+1"]).label("Layers panel"),
@@ -416,7 +413,6 @@ pub static GESTURES: &[(Group, &str, &str, &str)] = &[
     (Tools, "Place a shape or frame (its tool chosen)", "↵", "Enter"),
     (Tools, "Show and move the placement crosshair (its tool chosen, nothing selected)", "← ↑ → ↓", "← ↑ → ↓"),
     (Tools, "Board: stamp and emote wheel (let go over one; a tap keeps it open)", "Hold Y", "Hold Y"),
-    (Tools, "Live session: emote wheel (let go over one; a tap keeps it open)", "Hold Y", "Hold Y"),
     (Zoom, "Zoom tool: click to zoom in, drag an area", "Hold Z", "Hold Z"),
     (Zoom, "Zoom tool: zoom out", "Hold ⌥Z", "Hold Alt+Z"),
     (Zoom, "Scrubby zoom around the drag start", "⌘ Space drag", "Ctrl+Space+drag"),

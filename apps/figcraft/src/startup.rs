@@ -4,7 +4,7 @@
 //! graphics adapter, a surface or device the driver refuses) went to a standard error nobody sees
 //! and the app quit without a word (#261). Now it is logged and shown in a message box.
 
-/// Log the failure and, unless `quiet` (started for an agent with `--control`: a modal box would
+/// Log the failure and, unless `quiet` (started by a script, confined to folders: a modal box would
 /// keep the caller waiting, and it reads standard error), show it in a message box. `tried`: the
 /// graphics APIs the app started again with before this failure ([`crate::graphics::Plan::finish`]).
 pub fn failed(error: &eframe::Error, quiet: bool, tried: Option<&str>) {

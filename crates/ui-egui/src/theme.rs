@@ -31,7 +31,7 @@ pub struct Tokens {
     pub accent_strong: Color32,
     pub accent_hover: Color32,
     pub accent_on: Color32,
-    /// Foreground for Share and active tool buttons.
+    /// Foreground for the Export and active tool buttons.
     pub tool_foreground: Color32,
     pub accent_text: Color32,
     /// A 1 px edge around accent-filled buttons, drawn when a custom accent is too close to the
@@ -284,10 +284,6 @@ const SELECTION_TINT: f32 = 0.3;
 const ROW_STEP: f32 = 1.06;
 const CHILD_ROW_STEP: f32 = 1.03;
 const SELECTION_STEP: f32 = 1.1;
-
-/// An AI agent attached over MCP: its avatar and the outline of the layers it works on (none of
-/// the people colours, so it never looks like someone in a live session).
-pub const AGENT: Color32 = Color32::from_rgb(0xF5, 0x9E, 0x0B);
 
 pub const COMPONENT: Color32 = Color32::from_rgb(0x97, 0x47, 0xFF);
 /// Handoff status badges (white text on these, in both themes).

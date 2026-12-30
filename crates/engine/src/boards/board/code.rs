@@ -1,7 +1,7 @@
 //! Code blocks (#2237): a frame hugging one monospace text ([`BoardItem::CodeBlock`]), as wide as
 //! it was made and as tall as its lines. The commands only make the block; [`settle_code`] keeps
 //! it that way in the normalize pass (the height is the lines', the text is plain code), so every
-//! entry point (a drag, `node.set`, a styled paste, a live session's edit) ends the same.
+//! entry point (a drag, `node.set`, a styled paste, a branch merge) ends the same.
 
 use std::collections::BTreeSet;
 

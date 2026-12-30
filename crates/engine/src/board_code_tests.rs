@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 
 use crate::board::{is_code_text, text_of};
 use crate::board_tests::{board, id, node};
-use crate::collab_live_tests::Room;
 use crate::tools::{PointerEvent, PointerKind};
 use crate::{EngineError, Session};
 
@@ -543,7 +542,7 @@ let s = \"two\";"}),
 }
 
 #[test]
-fn saved_files_live_sessions_and_a_second_pass() {
+fn saved_files_edits_and_a_second_pass() {
     let mut s = board();
     let (f, _) = block(&mut s, json!({"x": 100, "y": 200, "width": 400, "language": "rust", "text": "a\nb"}));
     let doc = s.doc().unwrap();
@@ -554,13 +553,9 @@ fn saved_files_live_sessions_and_a_second_pass() {
 
     let mut s = board();
     let (f, t) = block(&mut s, json!({"x": 0, "y": 0}));
-    let mut room = Room::new(s.doc().unwrap().clone(), 2, 7);
-    room.s(0).execute("text.set", &json!({"id": t, "characters": ten(6)})).unwrap();
-    room.s(1).execute("board.setLanguage", &json!({"id": f, "language": "go"})).unwrap();
-    room.settle();
-    room.check();
-    let server = room.server.document();
-    let n = server.node(f).unwrap();
+    s.execute("text.set", &json!({"id": t, "characters": ten(6)})).unwrap();
+    s.execute("board.setLanguage", &json!({"id": f, "language": "go"})).unwrap();
+    let n = s.doc().unwrap().node(f).unwrap();
     assert_eq!(n.height, 176.0);
     assert_eq!(n.board, Some(BoardItem::CodeBlock { language: CodeLanguage::Go }));
 

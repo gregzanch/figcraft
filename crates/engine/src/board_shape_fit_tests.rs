@@ -9,7 +9,6 @@ use serde_json::json;
 
 use crate::board::cuts_text;
 use crate::board_tests::{board, drawn, id, node};
-use crate::collab_live_tests::Room;
 use crate::{EngineError, Session};
 
 /// Text taller than a 160 × 80 shape's room: lines broken by hand at a large size. Without fonts
@@ -251,59 +250,20 @@ fn growth_is_capped_and_finite() {
 }
 
 #[test]
-fn edits_in_a_live_session_end_with_the_same_heights() {
-    let mut s = board();
-    let (sh, text) = shape(&mut s, "rectangle");
-    let mut room = Room::new(s.doc().unwrap().clone(), 2, 11);
-    room.s(0).execute("node.set", &json!({"id": text, "props": {"characters": LONG, "fontSize": BIG}})).unwrap();
-    room.settle();
-    room.check();
-    assert!(room.server.document().node(sh).unwrap().height > 80.0);
-    assert_eq!(set_height(room.s(1), sh), Some(80.0), "the other person's copy keeps the height it was given");
-    room.s(1).execute("node.set", &json!({"id": text, "props": {"characters": "short", "fontSize": 16}})).unwrap();
-    room.settle();
-    room.check();
-    assert_eq!(room.server.document().node(sh).unwrap().height, 80.0);
-}
-
-#[test]
-fn a_shape_shortened_by_hand_keeps_its_height_when_another_persons_grown_height_is_merged_in() {
+fn a_shape_shortened_by_hand_keeps_its_height_when_a_merged_in_height_is_taller() {
     let mut s = board();
     let (sh, text) = shape(&mut s, "rectangle");
     fill(&mut s, text);
     let grown = node(&s, sh).height;
     s.execute("node.set", &json!({"id": sh, "props": {"height": 40}})).unwrap();
     assert!(cut(&s, sh));
-    // A live session merges in another person's concurrent typing: the height their text grew the
-    // shape to arrives on its own, this shape's fit (made shorter by hand) unchanged.
+    // A branch merges in concurrent typing: the height its text grew the shape to arrives on its own, this shape's fit (made shorter by hand) unchanged.
     let before = s.doc().unwrap().clone();
     let mut merged = before.clone();
     figcraft_layout::set_size(&mut merged, sh, 160.0, grown + 50.0);
     crate::normalize(&mut merged, &before);
     assert_eq!(merged.node(sh).unwrap().height, 40.0, "it stays as short as it was made");
     assert!(cuts_text(&merged, sh), "its text still cut off");
-}
-
-#[test]
-fn text_growing_while_someone_else_changes_the_outline_keeps_the_height_it_was_given() {
-    for seed in [3, 11, 29] {
-        let mut s = board();
-        let (sh, text) = shape(&mut s, "rectangle");
-        let given = bounds(&s, sh);
-        let mut room = Room::new(s.doc().unwrap().clone(), 2, seed);
-        // At once: one person's text grows the shape, the other turns it into a diamond.
-        room.s(0).execute("node.set", &json!({"id": text, "props": {"characters": LONG, "fontSize": BIG}})).unwrap();
-        room.s(1).execute("board.setStyle", &json!({"ids": [sh], "shape": "diamond"})).unwrap();
-        room.settle();
-        room.check();
-        assert!(room.server.document().node(sh).unwrap().height > 80.0, "seed {seed}: grown for the text");
-        assert_eq!(set_height(room.s(1), sh), Some(80.0), "seed {seed}: the height it was given is kept");
-        room.s(1).execute("node.set", &json!({"id": text, "props": {"characters": "short", "fontSize": 16}})).unwrap();
-        room.settle();
-        room.check();
-        assert_eq!(room.server.document().node(sh).unwrap().height, 80.0, "seed {seed}: back to the height it was given");
-        assert_eq!(room.server.document().world_bounds(sh).unwrap(), given, "seed {seed}: and to its box");
-    }
 }
 
 #[test]

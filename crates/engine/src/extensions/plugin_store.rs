@@ -1,5 +1,5 @@
 //! Data plugins keep on the document itself, apart from any layer: string keys and values per
-//! plugin id, saved in the file, synced in live sessions and undone like any edit. A plugin reaches
+//! plugin id, saved in the file and undone like any edit. A plugin reaches
 //! only its own (the plugin call path fills in its id, [`crate::plugins`]); the limits are
 //! [`figcraft_doc::plugin_store`]'s. See `docs/plugins.md`.
 

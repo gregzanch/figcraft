@@ -35,10 +35,7 @@ mod select_matching_tests;
 #[cfg(test)]
 mod vector_clipboard_tests;
 
-pub use clipboard::{
-    CLIP_CLOSE, CLIP_OPEN, DesignClipboardMetadata, copy_to_clipboard, design_clipboard_buffer, design_clipboard_file, design_clipboard_metadata,
-    paste_into,
-};
+pub use clipboard::{CLIP_CLOSE, CLIP_OPEN, copy_to_clipboard, design_clipboard_buffer, design_clipboard_file, paste_into};
 pub(crate) use clipboard::{apply_copied_props, copied};
 use clipboard::{copy, copy_props, copy_props_of, cut, paste, paste_design_layers, paste_over, paste_props, paste_replace};
 use props::{
@@ -391,7 +388,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "object.renameFromContent",
             "Rename layers",
-            "{ids?, list? (only describe the layers), names? ({id: name} or [{id, name}]: apply them, as one undo step, to the layers of ids (or the selection) the rule lets change; others are skipped)} the AI model connected in the Agent tab names the layers and all their descendants from their content; only default names (Frame 12, Rectangle 3) change: names given by hand (object.rename, object.batchRename, node.set), text named after its words and instances stay; refused when no model is connected or it is connected through a command-line agent (which runs with tools of its own setup), and for more than 5000 layers or 1000 to rename",
+            "{ids?, list? (true: only describe the layers and their content) | names ({id: name} or [{id, name}]: apply them, as one undo step, to the layers of ids (or the selection) the rule lets change; others are skipped)}  only default names (Frame 12, Rectangle 3) change: names given by hand (object.rename, object.batchRename, node.set), text named after its words and instances stay; refused for more than 5000 layers or 1000 to rename",
             false,
             rename_content::rename_from_content
         ),

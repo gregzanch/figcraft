@@ -81,9 +81,6 @@ impl Backend for Recording {
         self.calls.push((method.into(), params.clone()));
         self.inner.call(method, params)
     }
-    fn has_ui(&self) -> bool {
-        false
-    }
     fn describe(&self) -> String {
         "recording headless".into()
     }

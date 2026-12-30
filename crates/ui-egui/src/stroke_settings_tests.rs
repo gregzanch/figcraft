@@ -6,7 +6,7 @@ use egui::{Event, Key};
 use figcraft_doc::NodeId;
 use serde_json::{Value, json};
 
-use crate::live_tests::Harness;
+use crate::test_view::Harness;
 
 fn id(v: Value) -> NodeId {
     NodeId(v["id"].as_u64().unwrap_or_default())

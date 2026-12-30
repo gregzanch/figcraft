@@ -11,7 +11,7 @@ use figcraft_engine::Session;
 use serde_json::json;
 
 use crate::layers_drag_tests::Ui;
-use crate::plugins_browse_tests::{centre, click, named};
+use crate::test_view::{centre, click, named};
 
 /// Services whose system clipboard is a string.
 struct Clipboard(Arc<Mutex<Option<String>>>);

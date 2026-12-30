@@ -6,7 +6,7 @@ use figcraft_engine::Session;
 use serde_json::json;
 
 use crate::layers_drag_tests::Ui;
-use crate::live_tests::{flat, texts};
+use crate::test_view::{flat, texts};
 
 const COUNT: usize = 60;
 
@@ -18,9 +18,11 @@ fn import_and_export_are_eight_points_apart_in_local_variables() {
     crate::control::handle(&mut u.app, &ctx, "ui.set", &json!({"variables": true})).unwrap();
     u.frame(vec![]);
     let nodes = crate::component_swap_default_tests::tree(&mut u);
+    // The window is drawn last, after the toolbar's own Export button.
     let bounds = |label| {
         nodes
             .iter()
+            .rev()
             .find(|n| n.role() == egui::accesskit::Role::Button && n.label() == Some(label))
             .and_then(|n| n.bounds())
             .unwrap_or_else(|| panic!("missing button bounds for {label}"))

@@ -10,8 +10,6 @@ use std::sync::{Arc, Mutex};
 
 use egui::{Pos2, RawInput, Rect, ViewportCommand, ViewportId, ViewportInfo, pos2, vec2};
 use figcraft_engine::Session;
-use figcraft_engine::figcraft_collab::message::{Admin, AdminReply, ClientMsg};
-use figcraft_engine::live::{Access, Event as LiveEvent, HostInfo, HostOptions, LiveLink, Presence, PublishOptions, Role, SessionInfo, Shared};
 use figcraft_engine::restore::{SavedSession, SavedTab, SavedWindow};
 use serde_json::{Value, json};
 
@@ -175,7 +173,7 @@ fn next_run(prefs: &figcraft_engine::Prefs) -> Run {
 }
 
 fn tab(path: &str) -> SavedTab {
-    SavedTab { path: Some(path.into()), ..SavedTab::default() }
+    SavedTab { path: path.into(), ..SavedTab::default() }
 }
 
 #[test]
@@ -190,11 +188,7 @@ fn the_session_is_kept_as_it_changes_and_not_while_it_doesnt() {
     let saved = r.app.session.prefs.session.clone();
     assert_eq!(saved.windows.len(), 1);
     let w = &saved.windows[0];
-    assert_eq!(
-        w.tabs.iter().map(|t| t.path.clone().unwrap()).collect::<Vec<_>>(),
-        paths,
-        "saved files only: unsaved work is the recovery copies' job"
-    );
+    assert_eq!(w.tabs.iter().map(|t| t.path.clone()).collect::<Vec<_>>(), paths, "saved files only: unsaved work is the recovery copies' job");
     assert_eq!((w.front, w.rect, w.maximized), (0, Some([40.0, 30.0, 1300.0, 820.0]), false));
     assert_eq!((w.left_tab.as_str(), w.right_tab.as_str(), w.panel_widths), ("file", "design", Some([240.0, 240.0])));
     // Nothing changes: nothing is written, and nothing asks for another frame to write.
@@ -387,7 +381,7 @@ fn a_run_that_opens_files_of_its_own_replaces_the_offered_session() {
     let r = Run::new(s).up();
     assert!(r.app.restore_offered(), "still on offer in this run");
     let kept: Vec<_> = r.app.session.prefs.session.windows[0].tabs.iter().map(|t| t.path.clone()).collect();
-    assert_eq!(kept, [Some(paths[2].clone())], "this run's own tabs are kept now");
+    assert_eq!(kept, [paths[2].clone()], "this run's own tabs are kept now");
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -819,233 +813,4 @@ fn where_the_system_places_windows_itself_a_restored_window_takes_its_state_at_o
         assert!(d.kept().iter().all(|w| w.maximized == maximized && w.fullscreen == fullscreen), "kept in its state");
     }
     let _ = std::fs::remove_dir_all(dir);
-}
-
-/// A scripted server: what it was asked to join (session, link) and the events it hands out next.
-#[derive(Default)]
-struct Script {
-    joined: Vec<(u64, String)>,
-    events: Vec<(u64, LiveEvent)>,
-}
-
-struct Link(Arc<Mutex<Script>>);
-
-impl LiveLink for Link {
-    fn host(&mut self, _: u64, _: HostOptions) -> Result<SessionInfo, String> {
-        Err("not in this test".into())
-    }
-    fn join(&mut self, session: u64, link: &str, _: &str) -> Result<(), String> {
-        self.0.lock().unwrap().joined.push((session, link.to_string()));
-        Ok(())
-    }
-    fn publish(&mut self, _: u64, _: PublishOptions) -> Result<(), String> {
-        Err("not in this test".into())
-    }
-    fn hosting(&mut self, _: &str, _: &str, _: &str, _: Option<Admin>) -> Result<(HostInfo, Option<AdminReply>), String> {
-        Err("not in this test".into())
-    }
-    fn share(&mut self, _: &str, _: &str, _: &str, _: &[String], _: bool, _: Option<u64>) -> Result<Option<Shared>, String> {
-        Err("not in this test".into())
-    }
-    fn leave(&mut self, _: u64) {}
-    fn presence(&mut self, _: u64, _: &Presence) {}
-    fn send(&mut self, _: u64, _: ClientMsg) {}
-    fn poll(&mut self) -> Vec<(u64, LiveEvent)> {
-        std::mem::take(&mut self.0.lock().unwrap().events)
-    }
-}
-
-const SERVER: &str = "wss://share.example/";
-
-fn online(file: &str) -> SavedTab {
-    SavedTab { server: Some(SERVER.into()), file: Some(file.into()), ..SavedTab::default() }
-}
-
-/// A run with `saved` on offer or kept, the records of online files `files` and the scripted server.
-fn online_run(saved: SavedSession, files: &[&str]) -> (Run, Arc<Mutex<Script>>) {
-    let link = |f: &str| format!("figcraft://join?server={SERVER}&file={f}&token=EditSecretEditSecret00");
-    let records: Vec<Value> = files
-        .iter()
-        .map(|f| json!({"server": SERVER, "file": f, "name": format!("Online {f}"), "owner": "OwnerSecretOwnerSecret", "edit": link(f), "view": "", "created": 1, "opened": 1}))
-        .collect();
-    let mut prefs: figcraft_engine::Prefs = serde_json::from_value(json!({"online_files": records})).unwrap();
-    prefs.session = saved;
-    let mut r = next_run(&prefs);
-    let script = Arc::new(Mutex::new(Script::default()));
-    r.app.session.live.install(Box::new(Link(script.clone())));
-    (r, script)
-}
-
-/// The file the scripted server was asked for `n`th arrives (its owner's welcome and the document).
-fn arrive(r: &mut Run, script: &Arc<Mutex<Script>>, n: usize) {
-    use figcraft_engine::figcraft_collab::message::ServerMsg;
-    use figcraft_engine::figcraft_collab::{Client, Limits, Outgoing, Server};
-    let (session, link) = script.lock().unwrap().joined[n].clone();
-    let mut server = Server::new(Session::new().doc().unwrap().clone(), "", Limits::default());
-    let ClientMsg::Hello(me) = Client::hello("f", "", "Ada", "") else { panic!("no hello") };
-    let (_, outs) = server.join(me).unwrap();
-    let w = outs.into_iter().find_map(|o| if let Outgoing::To(_, w @ ServerMsg::Welcome { .. }) = o { Some(w) } else { None }).unwrap();
-    let info = SessionInfo {
-        role: Role::Guest,
-        me: 1,
-        name: "Ada".into(),
-        color: "#14AE5C".into(),
-        file_name: "Online".into(),
-        pages: vec![],
-        link,
-        url: String::new(),
-        address: SERVER.into(),
-        network: true,
-        access: Access::Edit,
-        view: None,
-        comment: None,
-    };
-    script.lock().unwrap().events.extend([(session, LiveEvent::Welcome { info, peers: vec![] }), (session, LiveEvent::Sync(w))]);
-    for _ in 0..3 {
-        r.frame(0.01);
-    }
-}
-
-#[test]
-fn an_offered_session_of_online_files_only_leaves_the_home_screen_when_they_arrive() {
-    let saved = SavedSession { windows: vec![SavedWindow { tabs: vec![online("f1")], ..SavedWindow::default() }] };
-    let (mut r, script) = online_run(saved, &["f1"]);
-    r.app.session.restore.last = Some(r.app.session.prefs.session.clone());
-    r.app.ui.home = true;
-    r = r.up();
-    r.app.restore_last();
-    r.frame(0.1);
-    assert!(r.app.ui.home && r.app.inspect()["session"]["joining"] == 1, "nothing to show yet");
-    arrive(&mut r, &script, 0);
-    assert!(!r.app.ui.home, "its canvas shows");
-    assert_eq!(r.app.session.docs.len(), 1);
-}
-
-#[test]
-fn an_online_file_that_was_in_front_comes_to_the_front_unless_another_tab_was_picked_meanwhile() {
-    let (dir, _, paths) = open_files("online-front", &["A", "B"]);
-    for picked in [false, true] {
-        let saved = SavedSession {
-            windows: vec![SavedWindow { tabs: vec![tab(&paths[0]), tab(&paths[1]), online("f1")], front: 2, ..SavedWindow::default() }],
-        };
-        let (mut r, script) = online_run(saved, &["f1"]);
-        r.app.run("session.restore", json!({}));
-        r = r.up();
-        assert_eq!(r.windows()[0]["active"], "A");
-        if picked {
-            r.app.session.active = 1;
-            r.frame(0.01);
-        }
-        arrive(&mut r, &script, 0);
-        let active = r.app.session.ds().unwrap();
-        assert_eq!(active.path.is_none(), !picked, "picked another tab: {picked}");
-        assert_eq!(r.app.session.docs.len(), 3);
-    }
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-/// The `n`th join the scripted server was asked for fails: the server refuses the connection.
-fn refuse(r: &mut Run, script: &Arc<Mutex<Script>>, n: usize) {
-    use figcraft_engine::live::Status;
-    let session = script.lock().unwrap().joined[n].0;
-    script.lock().unwrap().events.push((session, LiveEvent::Status(Status::Failed { reason: "the server refused the connection".into() })));
-    for _ in 0..3 {
-        r.frame(0.01);
-    }
-}
-
-/// The online files of the session the app would keep now, window by window.
-fn kept_tabs(r: &Run) -> Vec<Vec<Option<String>>> {
-    crate::restore::snapshot(&r.app).windows.iter().map(|w| w.tabs.iter().map(|t| t.file.clone()).collect()).collect()
-}
-
-#[test]
-fn an_online_file_whose_server_refuses_is_a_tab_in_its_place_until_try_again_joins_it() {
-    let (dir, _, paths) = open_files("online-refused", &["A", "B"]);
-    for close in [false, true] {
-        let saved = SavedSession {
-            windows: vec![SavedWindow { tabs: vec![tab(&paths[0]), online("f1"), tab(&paths[1])], front: 1, ..SavedWindow::default() }],
-        };
-        let (mut r, script) = online_run(saved, &["f1"]);
-        r.app.run("session.restore", json!({}));
-        r = r.up();
-        refuse(&mut r, &script, 0);
-        // Its tab is back between A and B, in front, named after the file.
-        assert_eq!(r.windows()[0]["files"], json!(["A", "Online f1", "B"]));
-        assert_eq!(r.windows()[0]["active"], "Online f1");
-        assert_eq!(r.app.inspect()["session"]["unreachable"], 1);
-        assert!(crate::tabs::live_lost(&r.app, r.app.session.docs[1].uid), "its tab is marked as not connected");
-        assert_eq!(kept_tabs(&r), [vec![None, Some("f1".to_string()), None]], "kept in its place for the next start");
-        if close {
-            // Closing the tab forgets it.
-            r.app.run("file.close", json!({"index": 1}));
-            r.frame(0.01);
-            assert_eq!(r.app.inspect()["session"]["unreachable"], 0);
-            assert_eq!(kept_tabs(&r), [vec![None, None]]);
-            continue;
-        }
-        // Try again once the server is up: the file takes the tab's place, in front.
-        r.app.run("session.retry", json!({}));
-        r.frame(0.01);
-        arrive(&mut r, &script, 1);
-        assert_eq!(r.app.session.docs.iter().map(|d| d.path.is_some()).collect::<Vec<_>>(), [true, false, true]);
-        let joined = &r.app.session.docs[1];
-        assert!(r.app.session.restore.unreachable(joined.uid).is_none());
-        assert_eq!(r.app.session.ds().unwrap().uid, joined.uid, "in front, as its tab was");
-        assert_eq!(r.app.inspect()["session"]["unreachable"], 0);
-        assert_eq!(kept_tabs(&r), [vec![None, Some("f1".to_string()), None]]);
-    }
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-#[test]
-fn a_file_try_again_joins_goes_in_the_window_of_its_tab() {
-    let (dir, _, paths) = open_files("online-refused-window", &["A"]);
-    let saved = SavedSession {
-        windows: vec![
-            SavedWindow { tabs: vec![tab(&paths[0])], ..SavedWindow::default() },
-            SavedWindow { tabs: vec![online("f1")], ..SavedWindow::default() },
-        ],
-    };
-    let (mut r, script) = online_run(saved, &["f1"]);
-    r.app.run("session.restore", json!({}));
-    r = r.up();
-    refuse(&mut r, &script, 0);
-    assert_eq!(r.windows()[1]["files"], json!(["Online f1"]), "its window stays open with its tab");
-    let index = r.app.session.docs.iter().position(|d| r.app.session.restore.unreachable(d.uid).is_some()).unwrap();
-    r.app.run("session.retry", json!({"index": index}));
-    // The main window shows its own file again (the other window drew with its tab in front).
-    r.app.session.active = 0;
-    r.frame(0.01);
-    arrive(&mut r, &script, 1);
-    let windows = r.windows();
-    assert_eq!(windows[0]["files"], json!(["A"]));
-    assert_eq!(windows[0]["active"], "A");
-    assert_eq!(windows[1]["files"].as_array().map(Vec::len), Some(1));
-    assert_ne!(windows[1]["active"], "Online f1", "the file that arrived shows there, in the tab's place");
-    assert_eq!(kept_tabs(&r), [vec![None], vec![Some("f1".to_string())]]);
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-#[test]
-fn the_online_tab_left_in_front_comes_to_the_front_whichever_server_answers_first() {
-    for together in [false, true] {
-        let saved = SavedSession { windows: vec![SavedWindow { tabs: vec![online("f1"), online("f2")], front: 1, ..SavedWindow::default() }] };
-        let (mut r, script) = online_run(saved, &["f1", "f2"]);
-        r.app.run("session.restore", json!({}));
-        r = r.up();
-        if together {
-            let sessions: Vec<u64> = script.lock().unwrap().joined.iter().map(|j| j.0).collect();
-            let failed = || LiveEvent::Status(figcraft_engine::live::Status::Failed { reason: "the server refused the connection".into() });
-            script.lock().unwrap().events.extend(sessions.into_iter().map(|s| (s, failed())));
-            r.frame(0.01);
-            r.frame(0.01);
-        } else {
-            refuse(&mut r, &script, 0);
-            assert_eq!(r.windows()[0]["active"], "Online f1", "the only tab there shows");
-            refuse(&mut r, &script, 1);
-        }
-        assert_eq!(r.windows()[0]["files"], json!(["Online f1", "Online f2"]));
-        assert_eq!(r.windows()[0]["active"], "Online f2", "the one left in front, together: {together}");
-    }
 }

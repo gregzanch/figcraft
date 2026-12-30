@@ -31,7 +31,8 @@ mod rulers;
 use builder::clean_poly;
 use input::input;
 pub use input::open_context_menu;
-pub(crate) use outline::{TextOnScreen, node_quad};
+#[cfg(test)]
+pub(crate) use outline::node_quad;
 use overlays::{accent, overlays};
 use render::{JobKey, request_render, shows};
 pub(crate) use rulers::RULER;
@@ -51,7 +52,6 @@ pub mod frame_stats;
 pub mod guides;
 pub mod handles;
 pub(crate) mod ink_bar;
-pub mod live_text;
 pub mod measure_overlay;
 pub mod mind_handles;
 pub mod place_queue;
@@ -595,14 +595,11 @@ impl FigApp {
     }
 
     pub(crate) fn simplify_refused(&mut self) -> bool {
-        let reason = self
-            .session
-            .active_read_only()
-            .or_else(|| self.session.ds().is_ok_and(|ds| ds.preview.is_some()).then_some(figcraft_engine::PREVIEW_READ_ONLY));
-        if let Some(why) = reason {
-            self.toast_reason(why);
+        let previewing = self.session.ds().is_ok_and(|ds| ds.preview.is_some());
+        if previewing {
+            self.toast_reason(figcraft_engine::PREVIEW_READ_ONLY);
         }
-        reason.is_some()
+        previewing
     }
 
     pub(crate) fn simplify_preview(&mut self) -> Option<Arc<Document>> {
@@ -730,7 +727,6 @@ pub fn show(app: &mut FigApp, ui: &mut Ui, worker: &mut Worker) {
     let key_box = app.ui.key_box;
     crate::a11y::canvas(&mut app.ui.nav, &resp, || key_box.map_or_else(|| describe(&app.session), describe_box));
     let shown_before = app.canvas.shown.take();
-    let mut kept_in_place = None;
     if let Ok(ds) = app.session.ds_mut() {
         // The same file and page as on the last pass: the old canvas showed this view.
         let same_view = shown_before == Some((ds.uid, ds.page));
@@ -759,7 +755,7 @@ pub fn show(app: &mut FigApp, ui: &mut Ui, worker: &mut Worker) {
             ds.view.vw = f64::from(rect.width());
             ds.view.vh = f64::from(rect.height());
             // A join link's layer (`&node=`) was selected before the canvas had a size: fit that.
-            if first && !(std::mem::take(&mut ds.fit_selection_when_sized) && ds.zoom_to_selection()) {
+            if first {
                 ds.zoom_to_fit();
             }
         }
@@ -767,12 +763,7 @@ pub fn show(app: &mut FigApp, ui: &mut Ui, worker: &mut Worker) {
             let (dx, dy) = ((dw / 2.0 + f64::from(rect.min.x - old_rect.min.x)) / z, (dh / 2.0 + f64::from(rect.min.y - old_rect.min.y)) / z);
             ds.view.cx += dx;
             ds.view.cy += dy;
-            kept_in_place = Some((ds.uid, dx, dy));
         }
-    }
-    // Not a move of the user's: following a person or an agent goes on.
-    if let Some((uid, dx, dy)) = kept_in_place {
-        app.session.view_kept_in_place(uid, dx, dy);
     }
     // A board is never presented: its images are read by their alt text on the canvas itself, and
     // its objects in reading order, at the view as just sized and corrected.
@@ -790,8 +781,8 @@ pub fn show(app: &mut FigApp, ui: &mut Ui, worker: &mut Worker) {
     }
     // A label rename the press took the keyboard from commits first, not into a move it begins.
     crate::frame_labels::commit_released_rename(app, &ctx);
-    // An embed's canvas ([`crate::view_only`]) is only looked around in.
-    let own_cursor = if app.ui.view_only.is_some() || app.simplify_freezes_points() {
+    // While Simplify shows its points, the canvas is only looked around in.
+    let own_cursor = if app.simplify_freezes_points() {
         input::navigate(app, ui, &resp);
         false
     } else {
@@ -816,7 +807,6 @@ pub fn show(app: &mut FigApp, ui: &mut Ui, worker: &mut Worker) {
         }
     }
     crate::guides::end_released(app, &ctx);
-    crate::live::track_pointer(app, &ctx);
     app.sync_preedit();
     app.sync_placeholder();
     // Retained rendering snaps the view outward and adds one pixel on each axis.
@@ -913,19 +903,12 @@ pub fn show(app: &mut FigApp, ui: &mut Ui, worker: &mut Worker) {
     crate::frame_add::show(app, &ctx);
     crate::selection_spacing::draw(app, &painter);
     crate::comments::draw(app, &painter);
-    crate::live_text::draw(app, &painter);
-    crate::live::draw(app, &painter, &ctx);
-    crate::live::agent::draw(app, &painter, &ctx);
-    crate::live::chat_box(app, &ctx);
-    // The other banners float below the strip that says the session is disconnected.
-    let banners = rect.with_min_y(rect.min.y + crate::live::connection_banner(app, &ctx, rect));
-    crate::live::spotlight_banner(app, &ctx, banners);
     crate::comments::popovers(app, &ctx);
     crate::board_mention::show(app, &ctx);
-    crate::versions::preview_banner(app, &ctx, banners);
-    crate::place_queue::banner(app, &ctx, banners);
-    crate::branch_ui::banner(app, &ctx, banners);
-    crate::dev_mode::focus_bar(app, &ctx, banners);
+    crate::versions::preview_banner(app, &ctx, rect);
+    crate::place_queue::banner(app, &ctx, rect);
+    crate::branch_ui::banner(app, &ctx, rect);
+    crate::dev_mode::focus_bar(app, &ctx, rect);
     // The cursor: the tool's, unless something on the canvas with its own has the pointer.
     app.canvas.cursor = None;
     if let (true, Some(at)) = (own_cursor && resp.hovered(), ctx.input(|i| i.pointer.hover_pos())) {

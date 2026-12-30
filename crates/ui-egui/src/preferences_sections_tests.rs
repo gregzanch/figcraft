@@ -10,11 +10,11 @@ use figcraft_engine::{Prefs, Session};
 
 use crate::layers_drag_tests::Ui;
 
-const SECTIONS: [&str; 5] = ["General", "Appearance", "Canvas", "Collaboration", "Files"];
+const SECTIONS: [&str; 5] = ["General", "Appearance", "Canvas", "Comments", "Files"];
 
 /// Each switch, its section and the preference it sets.
 type Switch = (&'static str, &'static str, fn(&Prefs) -> bool);
-const SWITCHES: [Switch; 17] = [
+const SWITCHES: [Switch; 16] = [
     ("Keep tool selected after use", "General", |p| p.keep_tool),
     ("New shapes use the selected layer's color", "General", |p| p.shape_color_from_selection),
     ("Import SVG assets as groups", "General", |p| p.import_assets_as_groups),
@@ -29,21 +29,19 @@ const SWITCHES: [Switch; 17] = [
     ("Redraw layers while dragging", "Canvas", |p| p.live_drag),
     ("Scroll wheel zoom", "Canvas", |p| p.scroll_wheel_zoom),
     ("Invert zoom direction", "Canvas", |p| p.invert_zoom),
-    ("Follow when someone spotlights", "Collaboration", |p| p.follow_spotlight),
     ("Save files automatically", "Files", |p| p.auto_save),
     ("Keep unsaved files when quitting", "Files", |p| p.keep_unsaved),
 ];
 
 /// The other settings, by their label, and their section.
-const FIELDS: [(&str, &str); 8] = [
+const FIELDS: [(&str, &str); 7] = [
     ("Nudge amount", "General"),
     ("Language", "General"),
     ("Theme", "Appearance"),
     ("Accent color", "Appearance"),
     ("Interface size", "Appearance"),
     ("Board grid", "Canvas"),
-    ("Your name", "Collaboration"),
-    ("Server for online sharing", "Collaboration"),
+    ("Your name", "Comments"),
 ];
 
 /// Preferences open on a screen tall enough for all of them, with the AccessKit tree's nodes.
@@ -102,32 +100,13 @@ fn optional_controls_appear_once_with_their_sections() {
             Some(std::path::PathBuf::from("test-profile"))
         }
     }
-    impl figcraft_engine::invite_links::LinkRegistrar for Profile {
-        fn installed(&self) -> bool {
-            false
-        }
-        fn registered(&self) -> bool {
-            false
-        }
-        fn set(&mut self, _: bool) -> Result<(), String> {
-            Ok(())
-        }
-    }
     let (mut u, initial) = open();
-    assert!(!initial.iter().any(|n| n.label() == Some("Integrations")));
+    let labelled = |nodes: &[Node]| nodes.iter().filter(|n| n.label() == Some("Clipboard images")).map(top).collect::<Vec<_>>();
+    assert!(labelled(&initial).is_empty(), "no folder to keep the images' appearances in");
     u.app.services = Box::new(Profile);
-    u.app.session.live.links = Some(Box::new(Profile));
-    u.app.agents =
-        Some(crate::agents::Agents::new(None, "Test".into(), craft_automation::agents::AgentSwitch::fixed(false, false), Box::new(|_, _| None)));
     let nodes = nodes(&mut u);
-    let invite = top(unique(&nodes, "Open invite links in FigCraft", Role::CheckBox));
-    assert!(top(unique(&nodes, "Collaboration", Role::Heading)) < invite && invite < top(unique(&nodes, "Files", Role::Heading)));
-    let integrations = top(unique(&nodes, "Integrations", Role::Heading));
-    for label in ["Clipboard images", "AI agents…"] {
-        let mut rows = nodes.iter().filter(|n| n.label() == Some(label) || n.value() == Some(label));
-        assert!(top(rows.next().expect(label)) > integrations);
-        assert!(rows.next().is_none(), "{label} appears twice");
-    }
+    let [at] = labelled(&nodes)[..] else { panic!("Clipboard images shows once") };
+    assert!(at > top(unique(&nodes, "Files", Role::Heading)));
 }
 
 #[test]

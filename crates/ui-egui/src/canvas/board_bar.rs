@@ -328,8 +328,6 @@ const STICKY_W: f32 = 96.0;
 const LANGUAGE_W: f32 = 104.0;
 /// The Open link button's width.
 pub(crate) const OPEN_W: f32 = 88.0;
-/// The Refresh preview button's width.
-const REFRESH_W: f32 = 116.0;
 /// The mind map layout menu's width: its name ("Both sides") and the chevron.
 const MIND_W: f32 = 92.0;
 /// The tape pattern menu's width: its name ("Striped tape") and the chevron.
@@ -368,9 +366,6 @@ impl Has {
         if self.link.is_some() || self.crop.is_some() {
             w += OPEN_W;
         }
-        if self.link.is_some() {
-            w += REFRESH_W;
-        }
         if self.mind.is_some() {
             w += MIND_W + PART_END;
         }
@@ -400,8 +395,7 @@ pub(crate) fn place(sel: Rect, size: egui::Vec2, canvas: Rect) -> Pos2 {
 /// The bar above a board's selection, while nothing is being dragged (a "+" handle included) and
 /// the file can be edited.
 pub fn show(app: &mut FigApp, ctx: &egui::Context) {
-    let editable = app.session.active_read_only().is_none();
-    if app.session.tool.busy() || !editable || !app.session.doc().is_ok_and(figcraft_engine::board::is_board) || crate::board_connect::dragging(ctx) {
+    if app.session.tool.busy() || !app.session.doc().is_ok_and(figcraft_engine::board::is_board) || crate::board_connect::dragging(ctx) {
         return;
     }
     let Some(h) = has(app) else { return };
@@ -456,8 +450,7 @@ pub fn show(app: &mut FigApp, ctx: &egui::Context) {
             line_part(app, ui, line, pos2(x, cy), &t);
         }
         if let Some(id) = h.link {
-            button_part(app, ui, ("bb_open_link", tr("Open link")), ("board.openLink", json!({"id": id})), pos2(x, cy), &t);
-            refresh_part(app, ui, id, pos2(x + OPEN_W, cy), &t);
+            button_part(app, ui, ("bb_open_link", tr("Copy link")), ("board.openLink", json!({"id": id})), pos2(x, cy), &t);
         }
         if let Some(id) = h.crop {
             button_part(app, ui, ("bb_crop", tr("Crop image")), ("image.crop", json!({"ids": [id]})), pos2(x, cy), &t);
@@ -635,16 +628,6 @@ pub(crate) fn button_part(
     t: &Tokens,
 ) -> bool {
     text_button(ui, (at, OPEN_W), key, label, t) && app.run(cmd, params).is_some()
-}
-
-/// The Refresh preview button at `at` (its left edge and middle) for link card `id`:
-/// `board.linkPreview` read again in the background, like a paste's.
-fn refresh_part(app: &mut FigApp, ui: &mut Ui, id: NodeId, at: Pos2, t: &Tokens) {
-    if text_button(ui, (at, REFRESH_W), "bb_refresh_link", tr("Refresh preview"), t)
-        && let Err(e) = app.session.start_background_each("board.linkPreview", json!({"id": id}))
-    {
-        app.failed("board.linkPreview", &e);
-    }
 }
 
 /// A text button `w` wide at `at` (its left edge and middle) saying `label`; whether it was clicked.

@@ -5,7 +5,6 @@
 //! `--filter=-x`; after `--` every argument is a positional.
 
 use std::ffi::OsString;
-use std::net::{Ipv4Addr, SocketAddr};
 
 use clap::{ArgAction, Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use figcraft_doc::{PrintSettings, VdCompat};
@@ -46,11 +45,6 @@ pub enum Command {
     Run(RunArgs),
     Commands(CommandsArgs),
     Mcp(McpArgs),
-    /// Publish plugins to a server's plugin directory
-    Plugin {
-        #[command(subcommand)]
-        command: PluginCommand,
-    },
     /// Publish a code repository's component mappings (code connect) to a design file
     Connect {
         #[command(subcommand)]
@@ -288,63 +282,18 @@ pub struct CommandsArgs {
     pub filter: Option<String>,
 }
 
-/// Serve MCP on stdio: the open app, headless, or attached to a running app
+/// Serve MCP on stdio, in a session of its own without a window
 ///
-/// Both automation roots are required, except with --attach. While agents may use FigCraft
-/// (Preferences › AI agents, or the ArtCraft Launcher's switch with the suite's AI-MCP flag), each
-/// call goes to the open FigCraft window (while it is closed, --when-closed or the app's When FigCraft
-/// is closed setting starts it, serves a session without a window, or fails), which runs it only while its
-/// agent folders lie inside the roots and otherwise refuses it with an error (no fallback to a
-/// session without a window); while agents may not use FigCraft, calls go to a session without a
-/// window confined to the roots. A server
-/// started with --attach is confined by the app it attaches to: start that app with `figcraft
-/// --control PORT` and the same roots.
+/// Both automation roots are required: the session reads and writes files only inside them. It talks
+/// to the program that started it over stdin and stdout, and to nothing else.
 #[derive(Args)]
 pub struct McpArgs {
-    /// Deprecated, goes in a future release: `mcp` with the automation roots finds the open window
-    /// while agents may use FigCraft. Attaches to the app started with `figcraft --control
-    /// PORT`; a bare port means 127.0.0.1:PORT. Refuses the automation roots
-    #[arg(long, value_name = "PORT", value_parser = attach, conflicts_with_all = ["automation_read_root", "automation_write_root"])]
-    pub attach: Option<String>,
-    /// Never use the open app: a session without a window, confined to the automation roots
-    #[arg(long, conflicts_with_all = ["attach", "when_closed"])]
+    /// Accepted for client configurations written for versions that could also use the open app:
+    /// every session is without a window
+    #[arg(long, hide = true)]
     pub headless: bool,
-    /// While agents may use FigCraft but it is closed: start it, serve a headless session, or fail
-    /// (default: the app's When FigCraft is closed setting)
-    #[arg(long, value_name = "launch|headless|error", value_parser = when_closed, conflicts_with = "attach")]
-    pub when_closed: Option<figcraft_engine::WhenAppClosed>,
-    /// How long the attached app may take over each request, in seconds (1–600; default 60)
-    #[arg(long, value_name = "SECONDS", requires = "attach", value_parser = clap::value_parser!(u64).range(1..=600))]
-    pub timeout: Option<u64>,
-    /// Allow a confined headless MCP session to join links on this server and publish to it (repeatable).
-    /// For a session an app hosts with its own certificate, add the link's pin: wss://host:port/?cert=PIN
-    #[arg(long = "automation-allow-server", value_name = "URL", conflicts_with = "attach")]
-    pub automation_allow_servers: Vec<String>,
     #[command(flatten)]
     pub roots: RootArgs,
-}
-
-#[derive(Subcommand)]
-pub enum PluginCommand {
-    Publish(PublishArgs),
-}
-
-/// Send a plugin folder to a figcraft-server's plugin directory as a new version
-///
-/// The folder holds figcraft-plugin.json, its module and an optional assets/ folder. The server's
-/// key comes from the address or the FIGCRAFT_SERVER_KEY environment variable (which keeps it out
-/// of the shell history); it is never printed.
-#[derive(Args)]
-pub struct PublishArgs {
-    /// The plugin folder
-    #[arg(value_name = "FOLDER")]
-    pub folder: String,
-    /// The server, ws://host:port/ (optionally ?key=KEY)
-    #[arg(long, value_name = "URL")]
-    pub server: String,
-    /// The server's key, when the address has none (FIGCRAFT_SERVER_KEY)
-    #[arg(long, value_name = "KEY", env = "FIGCRAFT_SERVER_KEY", hide_env_values = true)]
-    pub key: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -398,14 +347,6 @@ enum ValueError {
     Layout,
     #[error("expected whole numbers, like 1000,10_000")]
     WholeNumber,
-    #[error("expected a port number or host:port")]
-    Attach,
-    #[error("expected launch, headless or error")]
-    WhenClosed,
-}
-
-fn when_closed(s: &str) -> Result<figcraft_engine::WhenAppClosed, ValueError> {
-    figcraft_engine::WhenAppClosed::parse(s).ok_or(ValueError::WhenClosed)
 }
 
 fn scale(s: &str) -> Result<f64, ValueError> {
@@ -458,21 +399,9 @@ fn whole_number(s: &str) -> Result<usize, ValueError> {
     s.trim().replace('_', "").parse().map_err(|_| ValueError::WholeNumber)
 }
 
-/// `mcp --attach`: `host:port` as given, or a bare port on 127.0.0.1.
-fn attach(s: &str) -> Result<String, ValueError> {
-    if let Some((host, port)) = s.rsplit_once(':') {
-        if host.is_empty() || port.parse::<u16>().is_err() {
-            return Err(ValueError::Attach);
-        }
-        return Ok(s.to_owned());
-    }
-    let port: u16 = s.parse().map_err(|_| ValueError::Attach)?;
-    Ok(SocketAddr::from((Ipv4Addr::LOCALHOST, port)).to_string())
-}
-
 /// Parse the arguments, the program name first. clap reads them as `OsString`s, so a non-Unicode
 /// one is a usage error rather than a panic. A bare `--help` or `-h` before `--` is help even after
-/// a mistake on the same line (`mcp --attach nope --help`, `export -o --help`), which clap would
+/// a mistake on the same line (`render --scale nope --help`, `export -o --help`), which clap would
 /// report first.
 pub fn parse(args: Vec<OsString>) -> Result<Cli, clap::Error> {
     let mut cmd = Cli::command();
@@ -488,7 +417,7 @@ pub fn parse(args: Vec<OsString>) -> Result<Cli, clap::Error> {
     }
 }
 
-/// The program name and the subcommands `args` names (`figcraft-cli plugin publish`): at each
+/// The program name and the subcommands `args` names (`figcraft-cli connect publish`): at each
 /// level, the first argument that isn't a flag, while it names a subcommand.
 fn subcommand_path(cmd: &clap::Command, args: &[OsString]) -> Vec<OsString> {
     let mut path: Vec<OsString> = args.first().cloned().into_iter().collect();
@@ -506,7 +435,7 @@ mod tests {
     use clap::CommandFactory;
     use clap::error::ErrorKind;
 
-    use super::{Cli, Command, ConnectCommand, PluginCommand, parse};
+    use super::{Cli, Command, ConnectCommand, parse};
 
     fn try_parse(args: &[&str]) -> Result<Cli, clap::Error> {
         parse(std::iter::once("figcraft-cli").chain(args.iter().copied()).map(Into::into).collect())
@@ -611,27 +540,12 @@ mod tests {
     }
 
     #[test]
-    fn mcp_and_plugin_publish() {
-        let Command::Mcp(a) = ok(&["mcp"]) else { panic!("mcp") };
-        assert_eq!(a.attach, None);
-        let Command::Mcp(a) = ok(&["mcp", "--attach", "7979"]) else { panic!("mcp") };
-        assert_eq!(a.attach.as_deref(), Some("127.0.0.1:7979"));
-        let Command::Mcp(a) = ok(&["mcp", "--attach=localhost:7979"]) else { panic!("mcp") };
-        assert_eq!(a.attach.as_deref(), Some("localhost:7979"));
-        for address in ["127.0.0.1:7979", "[::1]:7979", "[fe80::1%3]:7979", "localhost:0"] {
-            let Command::Mcp(a) = ok(&["mcp", "--attach", address]) else { panic!("mcp") };
-            assert_eq!(a.attach.as_deref(), Some(address));
-        }
-        let Command::Mcp(a) = ok(&["mcp", "--attach", "0"]) else { panic!("mcp") };
-        assert_eq!(a.attach.as_deref(), Some("127.0.0.1:0"));
-        let Command::Mcp(a) = ok(&["mcp", "--attach", "7979", "--timeout", "300"]) else { panic!("mcp") };
-        assert_eq!(a.timeout, Some(300));
+    fn mcp_and_connect_publish() {
+        // A configuration written for another version may still say `--headless`.
+        assert!(matches!(ok(&["mcp"]), Command::Mcp(a) if !a.headless));
+        assert!(matches!(ok(&["mcp", "--headless"]), Command::Mcp(a) if a.headless));
         let Command::Mcp(a) = ok(&["mcp", "--automation-read-root", "in", "--automation-write-root", "out"]) else { panic!("mcp") };
         assert_eq!((a.roots.automation_read_root, a.roots.automation_write_root), (vec!["in".to_owned()], vec!["out".to_owned()]));
-        let Command::Plugin { command: PluginCommand::Publish(a) } = ok(&["plugin", "publish", "dist/counter", "--server", "ws://h:47900/"]) else {
-            panic!("plugin")
-        };
-        assert_eq!((a.folder.as_str(), a.server.as_str()), ("dist/counter", "ws://h:47900/"));
         let Command::Connect { command: ConnectCommand::Publish(a) } = ok(&["connect", "publish", "ui.figcraft"]) else { panic!("connect") };
         assert_eq!((a.file.as_str(), a.mappings.as_str(), a.dry_run), ("ui.figcraft", "figcraft.connect.json", false));
         let Command::Connect { command: ConnectCommand::Publish(a) } =
@@ -689,28 +603,23 @@ mod tests {
             (&["perf", "--shapes", "lots"], UnknownArgument),
             (&["perf", "--layers", "10,x"], ValueValidation),
             (&["perf", "--layers", "10", "--layers", "20"], ArgumentConflict),
-            (&["mcp", "--attach", "notaport"], ValueValidation),
-            (&["mcp", "--attach", ":7979"], ValueValidation),
-            (&["mcp", "--attach", "localhost:"], ValueValidation),
-            (&["mcp", "--attach", "localhost:notaport"], ValueValidation),
-            (&["mcp", "--attach", "localhost:65536"], ValueValidation),
-            (&["mcp", "--attach", "[::1]"], ValueValidation),
-            (&["mcp", "--attach", "7979", "--timeout", "0"], ValueValidation),
-            (&["mcp", "--attach", "7979", "--timeout", "601"], ValueValidation),
-            (&["mcp", "--timeout", "300"], MissingRequiredArgument),
-            (&["mcp", "--attach", "7979", "--automation-read-root", "."], ArgumentConflict),
-            (&["mcp", "--attach", "7979", "--automation-allow-server", "wss://figcraft.example.com/"], ArgumentConflict),
+            // What only a session with a connection had.
+            (&["mcp", "--attach", "7979"], UnknownArgument),
+            (&["mcp", "--timeout", "300"], UnknownArgument),
+            (&["mcp", "--when-closed", "launch"], UnknownArgument),
+            (&["mcp", "--automation-allow-server", "wss://figcraft.example.com/"], UnknownArgument),
+            (&["plugin", "publish", "dist", "--server", "ws://h:47900/"], InvalidSubcommand),
             (&["mcp", "--automation-write-root"], InvalidValue),
             (&["mcp", "stray"], UnknownArgument),
             (&["convert", "a"], MissingRequiredArgument),
-            (&["plugin", "publish", "dist"], MissingRequiredArgument),
+            (&["connect", "publish"], MissingRequiredArgument),
             (&["commands", "--filter", "--json"], InvalidValue),
         ];
         for (args, want) in cases {
             assert_eq!(kind(args), *want, "{args:?}");
             assert_eq!(try_parse(args).err().map(|e| e.exit_code()), Some(2), "{args:?}");
         }
-        assert_eq!(try_parse(&["plugin"]).err().map(|e| e.exit_code()), Some(2));
+        assert_eq!(try_parse(&["connect"]).err().map(|e| e.exit_code()), Some(2));
     }
 
     #[test]
@@ -724,10 +633,9 @@ mod tests {
             &["help", "export"],
             &["export", "x.figcraft", "-o", "out", "--help"],
             &["export", "-o", "--help"],
-            &["mcp", "--attach", "notaport", "--help"],
-            &["mcp", "--attach", "localhost:notaport", "--help"],
+            &["render", "a", "--scale", "lots", "--help"],
             &["mcp", "--bogus", "-h"],
-            &["--no-system-fonts", "plugin", "publish", "--bogus", "--help"],
+            &["--no-system-fonts", "connect", "publish", "--bogus", "--help"],
         ] {
             let e = try_parse(args).err();
             assert_eq!(e.as_ref().map(clap::Error::kind), Some(ErrorKind::DisplayHelp), "{args:?}");
@@ -735,28 +643,11 @@ mod tests {
         }
 
         // The help is the subcommand's, even after a mistake.
-        let help = try_parse(&["plugin", "publish", "--bogus", "--help"]).err().map(|e| e.to_string()).unwrap_or_default();
-        assert!(help.contains("Usage: figcraft-cli plugin publish"), "{help}");
+        let help = try_parse(&["connect", "publish", "--bogus", "--help"]).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(help.contains("Usage: figcraft-cli connect publish"), "{help}");
         // After `--`, `-h` is a file name.
         let Command::Info(a) = ok(&["info", "--", "-h"]) else { panic!("info") };
         assert_eq!(a.file, "-h");
-    }
-
-    #[test]
-    fn mcp_accepts_repeated_server_allowlists() {
-        let Command::Mcp(a) = ok(&[
-            "mcp",
-            "--automation-read-root",
-            "in",
-            "--automation-write-root",
-            "out",
-            "--automation-allow-server",
-            "wss://figcraft.example.com/",
-            "--automation-allow-server=wss://team.example.com/design/",
-        ]) else {
-            panic!("mcp")
-        };
-        assert_eq!(a.automation_allow_servers, ["wss://figcraft.example.com/", "wss://team.example.com/design/"]);
     }
 
     /// Every subcommand's help renders and documents each of its options.

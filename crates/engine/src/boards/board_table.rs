@@ -540,7 +540,7 @@ fn build_table(s: &mut Session, p: &Value, given: &[Vec<String>], cmd: &str) -> 
 /// command) grows or shrinks the last column, a bottom or top edge (or a height) the last row; a
 /// drag that changed both axes shares the change equally over every column and row. A column or
 /// row never gets smaller than [`MIN_CELL`], nor a row than its text (the table hugs it). A table
-/// already hugging (a peer's synced edit, a second pass) is left alone, so the change is made once.
+/// already hugging (a merged edit, a second pass) is left alone, so the change is made once.
 pub(crate) fn settle_resize(doc: &mut Document, before: &Document, touched: &BTreeSet<NodeId>) {
     let tables: BTreeSet<NodeId> = touched.iter().filter_map(|id| table_of(doc, *id)).collect();
     for table in tables {

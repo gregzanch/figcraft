@@ -837,8 +837,8 @@ mod scope_tests {
             ("ink", "color", json!("#000000")),
         ]);
         check(&drawn(&mut u), &["toggle", "count", "label"], &["ink"], "variant");
-        let shapes = crate::live_tests::flat(&u.frame_output(vec![]).shapes);
-        let at = crate::live_tests::text_center(&shapes, "toggle");
+        let shapes = crate::test_view::flat(&u.frame_output(vec![]).shapes);
+        let at = crate::test_view::text_center(&shapes, "toggle");
         u.button(at, true);
         u.button(at, false);
         assert_eq!(bound_name(u.app.session.doc().unwrap(), &[id], "componentProperties/On").as_deref(), Some("toggle"));

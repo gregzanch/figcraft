@@ -13,8 +13,8 @@ use serde_json::json;
 
 use crate::idle_tests::wait_for_render;
 use crate::layers_drag_tests::Ui;
-use crate::live_tests::{flat, texts};
 use crate::motion::FpsMeter;
+use crate::test_view::{flat, texts};
 
 /// The page's own frame rate, not the default, so the readout must take it from the page.
 const TARGET: u32 = 24;

@@ -133,8 +133,6 @@ fn a_guessed_reference_inside_a_param_is_told_how_to_refer() {
     for (command, params) in [
         ("comment.add", json!({"x": 10, "y": 10, "text": "Hi", "anchor": "$0"})),
         ("comment.move", json!({"id": 1, "x": 10, "y": 10, "anchor": "$0"})),
-        ("collab.embedCode", json!({"target": "frame", "id": "$prev"})),
-        ("collab.embedCode", json!({"target": "prototype", "id": "$prev"})),
         ("proto.interaction.add", json!({"id": card, "action": navigate(json!("$0"))})),
         ("proto.interaction.add", json!({"id": card, "actions": [navigate(json!("$prev"))]})),
         ("selection.setPaint", json!({"targets": slot(json!("$0")), "paint": "#ff0000"})),

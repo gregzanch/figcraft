@@ -94,17 +94,14 @@ pub fn library_stickers(lib: &PublishedLibrary) -> Vec<LibrarySticker> {
 
 /// The active file's enabled libraries that have stickers (only library `only` when given, by its
 /// id), with all their stickers, in the order the file enabled them. Libraries that can't be read
-/// now are left out. With `fetch`, a library is read (a team library not fetched yet is asked for,
-/// when you added or checked it: [`Session::library_allowed`]); without it only the libraries
+/// now are left out. With `fetch`, a library is read from its file; without it only the libraries
 /// already read are looked at (the Stamp flyout, every frame: the app re-reads them now and then).
 pub fn sticker_libraries(s: &mut Session, fetch: bool, only: Option<&str>) -> Vec<StickerLibrary> {
     let links: Vec<LibraryLink> =
         s.doc().map(|d| d.libraries.enabled.iter().filter(|l| only.is_none_or(|o| l.id == o)).cloned().collect()).unwrap_or_default();
     let mut out = Vec::new();
     for l in links {
-        // A file names its team libraries itself: one you never added or checked isn't asked (#1097).
-        let ask = fetch && (!crate::library_server::is_server_link(&l.path) || s.library_allowed(&l.path));
-        let lib = if ask { s.load_library(&l.path).ok() } else { s.libraries.cached(&l.path).and_then(|r| r.ok()).cloned() };
+        let lib = if fetch { s.load_library(&l.path).ok() } else { s.libraries.cached(&l.path).and_then(|r| r.ok()).cloned() };
         let Some(lib) = lib.filter(|lib| lib.manifest.id == l.id) else { continue };
         let stickers = library_stickers(&lib);
         if !stickers.is_empty() {

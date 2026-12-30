@@ -1,6 +1,6 @@
 //! Folding a mind map's branches (`board.mindMapFold`): a folded node hides its branches and
 //! everything under them, the map lays itself out without them, and unfolding brings them back;
-//! one undo step, saved with the board and synced in live sessions.
+//! one undo step, saved with the board.
 
 use figcraft_doc::{BoardItem, NodeId};
 use figcraft_geom::Rect;
@@ -10,7 +10,6 @@ use crate::Session;
 use crate::board::{mind_fold, mind_folded_nodes, mind_outline};
 use crate::board_mindmap_tests::{bx, map};
 use crate::board_tests::{board, id, node};
-use crate::collab_live_tests::Room;
 
 /// A map with three children `a`, `b`, `c` of the first node, and three children of `b` (the
 /// first of which has one of its own): `(root, [a, b, c], b's children, the grandchild)`.
@@ -188,19 +187,6 @@ fn folding_refuses_a_node_with_nothing_under_it_and_bad_params() {
     let mut d = Session::new();
     d.execute("file.new", &json!({})).unwrap();
     assert!(matches!(d.execute("board.mindMapFold", &json!({"id": root})), Err(crate::EngineError::Disabled(..))));
-}
-
-#[test]
-fn a_fold_in_a_live_session_reaches_everyone() {
-    let mut s = board();
-    let (_, [_, b, _], under, _) = deep_map(&mut s);
-    let mut room = Room::new(s.doc().unwrap().clone(), 2, 13);
-    fold(room.s(0), b, true);
-    room.settle();
-    room.check();
-    let doc = room.server.document();
-    assert!(matches!(doc.node(b).unwrap().board, Some(BoardItem::MindNode { folded: true, .. })));
-    assert!(under.iter().all(|n| !doc.node(*n).unwrap().visible));
 }
 
 #[test]

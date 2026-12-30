@@ -475,7 +475,7 @@ fn the_assets_search_offers_the_built_in_kit_only_while_enabled() {
 fn compact_labels_match_the_nested_layer_font() {
     fn painted_font(u: &mut Ui, label: &str) -> egui::FontId {
         u.frame(vec![]);
-        crate::live_tests::flat(&u.frame_output(vec![]).shapes)
+        crate::test_view::flat(&u.frame_output(vec![]).shapes)
             .iter()
             .find_map(|shape| match shape {
                 egui::Shape::Text(t) if t.galley.text() == label => Some(t.galley.job.sections[0].format.font_id.clone()),

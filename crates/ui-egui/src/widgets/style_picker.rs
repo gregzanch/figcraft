@@ -890,7 +890,7 @@ fn listing(app: &FigApp, ui: &mut Ui, doc: &Document, p: &mut Picker, out: &mut 
         && let Some(Key { library: Some(id), style }) = &applied
         && let Some(source) = doc.libraries.link(id)
         && !figcraft_engine::library_builtin::is_builtin_link(&source.path)
-        && !figcraft_engine::library_server::is_server_link(&source.path)
+        && !figcraft_engine::library_link::is_server_link(&source.path)
         && menu_icon(ui, slot_rect(), Icon::Library, tr("Open style in library"), false).clicked()
     {
         out.act = Some(Act::OpenSource { library: id.clone(), style: style.clone(), path: source.path.clone() });
@@ -1824,9 +1824,7 @@ pub fn show(app: &mut FigApp, ctx: &egui::Context) {
                 _ => false,
             };
             app.run("style.update", json!({"style": id, "value": def}));
-            if picked {
-                crate::missing_fonts::fetch(app, &def.font_family);
-            }
+            if picked {}
         }
         Some(Act::UpdateFromSelection(id)) => {
             app.run("style.update", json!({"style": id, "from": ids.first()}));

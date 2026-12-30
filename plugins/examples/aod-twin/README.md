@@ -11,7 +11,7 @@ undo step:
 
 Kept layers arrive as unchanged copies, positions included: greying them
 down for the AOD face is the designer's next step in the canvas (the twin
-rule in [Watch faces](../../docs/watchfaces.md) calls for a grey, reduced
+rule in [Watch faces](../../../docs/watchfaces.md) calls for a grey, reduced
 set at the same layout positions).
 
 ## Limits of this first version

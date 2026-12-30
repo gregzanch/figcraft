@@ -557,7 +557,7 @@ fn the_open_panels_button_is_marked_open_whatever_the_accent() {
     assert_eq!(state("Layers"), Some(Toggled::True), "the open panel's button is pressed");
     assert_eq!(state("Design"), Some(Toggled::False), "the other one is not");
     // The two 40-point buttons: the open one's edge is heavier.
-    let edges: Vec<f32> = crate::live_tests::flat(&out.shapes)
+    let edges: Vec<f32> = crate::test_view::flat(&out.shapes)
         .into_iter()
         .filter_map(|s| match s {
             egui::Shape::Rect(r) if (r.rect.width() - 40.0).abs() < 0.5 && (r.rect.height() - 40.0).abs() < 0.5 && r.stroke.width > 0.0 => {

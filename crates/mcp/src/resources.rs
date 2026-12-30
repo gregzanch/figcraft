@@ -35,8 +35,8 @@ impl DesignDocument {
 
 /// The fields a walk for documents reads.
 pub(crate) const DOCUMENT_FIELDS: [&str; 2] = ["name", "markdown"];
-/// Levels one call of the walk reads. Each level nests two JSON values, and an attached app's
-/// reply is parsed with serde_json's nesting limit of 128, so a batch stays well under it.
+/// Levels one call of the walk reads. Each level nests two JSON values, and
+/// serde_json parses 128 at most, so a batch stays well under it.
 const WALK_DEPTH: u64 = 32;
 
 /// Every Markdown document layer on every page, in page and layer order, however deep.
@@ -79,7 +79,7 @@ pub fn list(b: &mut dyn Backend) -> Value {
         json!({"uri": COMMANDS_URI, "name": "commands", "title": "Command catalog", "description": "Every FigCraft command with label, menu, shortcut and parameter docs.", "mimeType": "application/json"}),
         json!({"uri": COMMENTS_URI, "name": "comments", "title": "Open comments", "description": "Every open comment thread on every page, as JSON (the same objects as comment.list).", "mimeType": "application/json"}),
     ];
-    match b.list_design_documents() {
+    match design_documents(b) {
         Ok(docs) => resources.extend(docs.iter().map(|d| {
             json!({"uri": format!("{MARKDOWN_PREFIX}{}", d.id), "name": d.name, "title": d.name, "description": format!("Design-language document on the page \"{}\": the team's rules for this design, as Markdown.", d.page), "mimeType": "text/markdown"})
         })),

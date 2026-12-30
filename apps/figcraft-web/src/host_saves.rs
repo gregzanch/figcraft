@@ -75,6 +75,7 @@ impl<F> HostSaves<F> {
 
     /// The file the host opened, or the one the last confirmed (or, without confirmation, posted)
     /// Save As made.
+    #[cfg(test)]
     pub fn host_file(&self) -> Option<&str> {
         self.host_file.as_deref()
     }

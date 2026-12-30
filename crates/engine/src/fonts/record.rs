@@ -10,7 +10,7 @@ use figcraft_doc::{Document, FontRecord};
 use figcraft_text::FaceIdentity;
 use serde_json::{Value, json};
 
-use super::{each_font, source};
+use super::each_font;
 use crate::{Result, Session};
 
 /// How the face this computer draws a font in compares with the one the file recorded.
@@ -67,7 +67,6 @@ impl UsedFont {
             recorded.postscript = here.postscript;
             recorded.version = here.version;
         }
-        recorded.source = source(&recorded.family).or(recorded.source);
         recorded
     }
 }

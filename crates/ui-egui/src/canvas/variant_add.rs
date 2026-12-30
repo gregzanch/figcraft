@@ -33,7 +33,7 @@ pub fn show(app: &mut FigApp, ctx: &egui::Context) {
     {
         app.ui.variant_value_edit = None;
     }
-    if app.session.tool.busy() || app.session.active_read_only().is_some() {
+    if app.session.tool.busy() {
         return;
     }
     let Ok(ds) = app.session.ds() else { return };

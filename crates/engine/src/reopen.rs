@@ -7,7 +7,7 @@ use crate::{EngineError, Session};
 
 impl Session {
     /// Keep the open files to reopen at the next start: each tab's file that has a path, in tab
-    /// order, and the one in front. Files without one (new, imported, joined from a live session)
+    /// order, and the one in front. Files without one (new, imported)
     /// and branch tabs are left out.
     pub fn remember_open_files(&mut self) {
         let path = |i: usize| self.docs.get(i).filter(|d| d.branch_of.is_none()).and_then(|d| d.path.clone());

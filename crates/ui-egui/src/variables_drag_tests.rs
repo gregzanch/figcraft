@@ -9,7 +9,7 @@ use figcraft_engine::Session;
 use serde_json::json;
 
 use crate::layers_drag_tests::Ui;
-use crate::live_tests::{flat, texts};
+use crate::test_view::{flat, texts};
 
 /// The window open on collection "Theme": `color/red`, `color/green`, `color/blue`,
 /// `space/small`, `space/large` and the names in `more`.

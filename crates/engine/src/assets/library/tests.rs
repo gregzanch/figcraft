@@ -260,8 +260,9 @@ fn update_review_distinguishes_older_snapshots_with_identical_manifests() {
     let page = doc.pages[0];
     doc.node_mut(page).unwrap().guid = NodeGuid::ZERO;
     let before = release_token(&lib).unwrap();
-    let bytes = crate::library_server::archive(&lib).unwrap();
-    let reread = crate::library_server::read_archive(&bytes).unwrap();
+    let bytes = figcraft_format::save_bytes(&lib.doc, None).unwrap();
+    let (doc, _) = figcraft_format::load_bytes(&bytes).unwrap();
+    let reread = PublishedLibrary { manifest: lib.manifest.clone(), doc: Arc::new(doc) };
     assert_eq!(release_token(&reread).unwrap(), before);
     Arc::make_mut(&mut lib.doc).node_mut(k.label).unwrap().name = "Caption".into();
     assert_ne!(release_token(&lib).unwrap(), before);
@@ -311,15 +312,12 @@ fn update_review_shows_each_publishers_note() {
     assert_eq!(remaining["libraries"][0]["id"], *second);
 }
 
-/// Detaching an instance of a library component counts it, for the library's analytics: kept with
-/// the file and reported to the library's server with its usage.
+/// Detaching an instance of a library component counts it: the count is kept with the file.
 fn detaching_a_library_instance_counts_it(s: &mut Session, d: &std::path::Path, lid: &str, inst: NodeId) {
     ex(s, "component.detach", json!({"ids": [inst]}));
     let detached = s.doc().unwrap().libraries.detached.clone();
     assert_eq!(detached.len(), 1, "{detached:?}");
     assert_eq!((detached[0].library.as_str(), detached[0].count), (lid, 1));
-    let report = crate::library_server::detached(s.doc().unwrap(), lid).expect("a report");
-    assert_eq!(report.components, [(detached[0].key, 1)]);
     let again = path_str(&d.join("app-detached.figcraft"));
     ex(s, "file.saveAs", json!({"path": again}));
     let mut t = Session::empty();
@@ -331,8 +329,7 @@ fn detaching_a_library_instance_counts_it(s: &mut Session, d: &std::path::Path, 
 }
 
 /// Placing, duplicating, Alt-dragging, creating and pasting an instance of a library component
-/// count it as inserted, for the library's analytics: kept with the file and reported with its
-/// usage. Instances nested in another instance don't count; an instance in a duplicated frame does.
+/// count it as inserted, kept with the file. Instances nested in another instance don't count; an instance in a duplicated frame does.
 #[test]
 fn inserting_library_instances_counts_them() {
     let d = dir("inserted");
@@ -383,8 +380,7 @@ fn inserting_library_instances_counts_them() {
     }
     s.pointer(&ev(crate::tools::PointerKind::Up, 120.0)).unwrap();
     assert_eq!(counts(&s), [5], "Alt-dragged");
-    let report = crate::library_server::inserted(s.doc().unwrap(), &lid).expect("a report");
-    assert_eq!(report.components.iter().map(|c| c.1).collect::<Vec<_>>(), [5]);
+    assert!(s.doc().unwrap().libraries.inserted.iter().all(|c| c.library == lid));
     // Kept with the file.
     let saved = path_str(&d.join("app.figcraft"));
     ex(&mut s, "file.saveAs", json!({"path": saved}));
@@ -1014,28 +1010,6 @@ fn guideline_documents_go_with_the_library() {
     ex(&mut lib, "file.save", json!({}));
     let docs = ex(&mut s, "library.list", json!({"documents": true}))["libraries"][0]["documents"].clone();
     assert_eq!(docs[0]["markdown"], "Short sentences. No jargon.");
-    let _ = std::fs::remove_dir_all(&d);
-}
-
-/// Confined to automation roots, a team library's server isn't asked for a newer version, but the
-/// guidelines of the version this file already has are still read.
-#[test]
-fn a_cached_team_library_gives_its_guidelines_when_confined() {
-    let mut lib = Session::new();
-    kit(&mut lib);
-    ex(&mut lib, "node.create", json!({"type": "document", "name": "Voice", "markdown": "Short sentences."}));
-    ex(&mut lib, "library.publish", json!({}));
-    let published = lib.doc().unwrap().published.clone().unwrap();
-    let link = "figcraft://library.test/guidelines";
-    let mut s = Session::new();
-    s.libraries.insert(link, Ok(published));
-    ex(&mut s, "library.add", json!({"path": link}));
-    let d = dir("guidelines-confined");
-    let roots = Arc::new(crate::file_access::Roots::new(&[], &[path_str(&d)]).unwrap());
-    let l = crate::file_access::confined(Some(&roots), || ex(&mut s, "library.list", json!({"documents": true})));
-    let entry = &l["libraries"][0];
-    assert!(entry["error"].as_str().is_some_and(|e| e.contains(crate::file_access::NETWORK_REFUSED)), "{l}");
-    assert_eq!(entry["documents"], json!([{"name": "Voice", "markdown": "Short sentences."}]), "{l}");
     let _ = std::fs::remove_dir_all(&d);
 }
 

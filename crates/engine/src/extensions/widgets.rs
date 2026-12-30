@@ -2,7 +2,7 @@
 //! its plugin: the plugin describes it ([`WidgetRender`]: frames with auto layout, text, shapes and
 //! images) and FigCraft builds the layers inside it, locked, so the widget moves as one layer.
 //! Each widget keeps its plugin's id and a small state (a JSON object) in its own layer data, so it
-//! is saved, copied, undone, exported and synced in a live session like any layer. Clicking a part
+//! is saved, copied, undone and exported like any layer. Clicking a part
 //! of it the plugin named as a target calls the plugin back with that state, in a fresh sandbox
 //! (deterministic: the state is all it remembers), as one undo step; the plugin hands back the new
 //! state and layers. A callback can only rebuild its own widget; other layers change only through
@@ -229,7 +229,7 @@ fn hover_props(n: &Node) -> Option<Map<String, Value>> {
 
 impl Session {
     /// Show the hover styles of widget layers `ids` as a live preview (none: end the one showing):
-    /// nothing is undone, saved or sent to a live session, and the next command puts the document
+    /// nothing is undone or saved, and the next command puts the document
     /// back first. Layers without a hover style are left as they are.
     pub fn widget_hover(&mut self, ids: &[NodeId]) -> Result<bool> {
         let cmd = "widget.hover";
@@ -548,7 +548,7 @@ fn props(d: &WidgetNode, root: bool) -> Map<String, Value> {
 }
 
 /// A widget's timer waiting to fire (API 13): one call back, kept for the session only (a saved
-/// file, a copy or a live session doesn't carry it).
+/// file or a copy doesn't carry it).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PendingTimer {
     /// The open file (its `uid`), the widget and the plugin that asked, and which install of it
@@ -703,12 +703,13 @@ pub fn fire_on(s: &Session, doc: Document, timers: &mut CopyTimers) -> Result<(D
     Ok((copy_back(scratch, timers)?, fired))
 }
 
-/// Why open file `uid` holds its timers now, if it does: it is read-only (a live session you only
-/// view, an earlier version shown, Dev Mode) or busy with a gesture or a text edit.
+/// Why open file `uid` holds its timers now, if it does: it is read-only (an earlier
+/// version shown, Dev Mode) or busy with a gesture or a text edit.
 fn held(s: &Session, uid: u64) -> Option<&'static str> {
     let ds = s.docs.iter().find(|d| d.uid == uid)?;
-    s.live_read_only(uid)
-        .or_else(|| ds.preview.is_some().then_some(crate::PREVIEW_READ_ONLY))
+    ds.preview
+        .is_some()
+        .then_some(crate::PREVIEW_READ_ONLY)
         .or_else(|| s.tool.dev_mode.then_some("Dev Mode only inspects the file"))
         .or_else(|| (ds.interaction.is_some() || ds.text_edit.is_some()).then_some("an edit is in progress"))
 }

@@ -374,17 +374,6 @@ pub struct AfterFieldSave {
 }
 
 impl AfterFieldSave {
-    /// A deferred `command` for `document` in window `window`, as a field's save chord leaves it.
-    #[cfg(test)]
-    pub(crate) fn deferred(
-        command: &'static str,
-        document: u64,
-        window: u64,
-        roots: Option<std::sync::Arc<figcraft_engine::file_access::Roots>>,
-    ) -> Self {
-        Self { command, document, window, roots }
-    }
-
     /// Run a deferred field-save binding only if the originating window still exists and owns
     /// the document; temporarily activate that document, run the binding, then restore the
     /// previously front tab.

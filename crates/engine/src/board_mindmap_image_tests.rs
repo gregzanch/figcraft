@@ -13,7 +13,6 @@ use crate::Session;
 use crate::board::{MIND_IMAGE_MAX, mind_image_of, text_of};
 use crate::board_mindmap_tests::{bx, map};
 use crate::board_tests::{board, id};
-use crate::collab_live_tests::Room;
 
 /// A `w` × `h` PNG, base64 as the command takes it.
 fn png(w: u32, h: u32) -> String {
@@ -124,7 +123,7 @@ fn a_removed_picture_puts_the_map_back() {
 }
 
 #[test]
-fn a_picture_saves_and_reaches_everyone_in_a_live_session() {
+fn a_picture_saves_and_goes_on_another_node_by_its_hash() {
     let mut s = board();
     let (_, kids, _) = map(&mut s);
     let hash = picture(&mut s, kids[2], 64, 32)["hash"].as_str().unwrap().to_string();
@@ -132,36 +131,10 @@ fn a_picture_saves_and_reaches_everyone_in_a_live_session() {
     let (back, _) = figcraft_format::load_bytes(&bytes).unwrap();
     let pic = mind_image_of(&back, kids[2]).expect("the picture is saved");
     assert!(back.images.contains_key(&hash) && back.node(pic).is_some_and(|n| !n.fills.is_empty()));
-    // A picture already in the file goes on another node by its hash, in a live session.
-    let mut room = Room::new(s.doc().unwrap().clone(), 2, 21);
-    room.s(0).execute("board.mindMapImage", &json!({"id": kids[0], "image": hash})).unwrap();
-    room.settle();
-    room.check();
-    let doc = room.server.document();
+    // A picture already in the file goes on another node by its hash.
+    s.execute("board.mindMapImage", &json!({"id": kids[0], "image": hash})).unwrap();
+    let doc = s.doc().unwrap();
     assert!(mind_image_of(doc, kids[0]).is_some() && doc.images.contains_key(&hash));
-}
-
-#[test]
-fn a_new_picture_added_in_a_live_session_reaches_the_others_with_its_bytes() {
-    let mut s = board();
-    let (root, kids, _) = map(&mut s);
-    let mut room = Room::new(s.doc().unwrap().clone(), 2, 22);
-    // Bytes nobody has yet, sent after everyone joined.
-    let out = room.s(0).execute("board.mindMapImage", &json!({"id": kids[1], "data": png(90, 45)})).unwrap();
-    let hash = out["hash"].as_str().unwrap().to_string();
-    room.settle();
-    room.check();
-    let sent = room.s(0).doc().unwrap().images.get(&hash).and_then(|d| d.bytes()).expect("the sender holds the bytes");
-    for doc in [room.server.document().clone(), room.s(1).doc().unwrap().clone()] {
-        let pic = mind_image_of(&doc, kids[1]).expect("the picture's layer arrived");
-        assert_eq!(doc.images.get(&hash).and_then(|d| d.bytes()), Some(sent.clone()), "the image's bytes arrived");
-        assert!(doc.node(pic).is_some_and(|n| !n.fills.is_empty()));
-    }
-    // The other person sees the same layout, the node taller and its siblings clear of it.
-    let other = room.s(1);
-    let (a, b, c) = (bx(other, kids[0]), bx(other, kids[1]), bx(other, kids[2]));
-    assert!(b.height() > 45.0 && a.y1 < b.y0 && b.y1 < c.y0, "{a:?} {b:?} {c:?}");
-    assert!(above_its_text(other.doc().unwrap(), kids[1]) && b.x0 > bx(other, root).x1);
 }
 
 #[test]

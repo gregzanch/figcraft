@@ -13,11 +13,6 @@ pub fn valid_file_key(key: &str) -> bool {
     !key.is_empty() && key.len() <= 128 && key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
-pub fn valid_node_id(id: &str) -> bool {
-    let number = |n: &str| !n.is_empty() && n.len() <= 10 && n.bytes().all(|b| b.is_ascii_digit()) && n.parse::<u32>().is_ok();
-    id != "0:0" && id.split_once(':').is_some_and(|(a, b)| number(a) && number(b))
-}
-
 pub fn valid_reference(key: &str) -> bool {
     key.len() == 40 && key.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
@@ -66,11 +61,6 @@ pub(super) fn supplied(input: Option<&Value>) -> Result<BTreeMap<String, Vec<u8>
     }
     Ok(images)
 }
-
-#[cfg(not(target_arch = "wasm32"))]
-mod remote;
-#[cfg(not(target_arch = "wasm32"))]
-pub use remote::{RecoveryBudget, fetch, fetch_appearances, fetch_signed};
 
 mod renditions;
 pub use renditions::apply_renditions;

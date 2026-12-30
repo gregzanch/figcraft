@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 
 use crate::Session;
 use crate::board_tests::{board, connector, id, node};
-use crate::collab_live_tests::Room;
 
 /// The kinds `board.shapes` lists for `query`.
 fn listed(s: &mut Session, query: Value) -> Vec<String> {
@@ -90,19 +89,6 @@ fn connectors_end_at_the_drawn_outline_of_every_side() {
             assert!(d <= figcraft_doc::END_GAP + 5.0, "{} {side}: the line ends {d:.1} from the outline", b.id());
         }
     }
-}
-
-#[test]
-fn more_shapes_sync_in_live_sessions() {
-    let s = board();
-    let mut room = Room::new(s.doc().unwrap().clone(), 2, 5);
-    let user = id(&room.s(1).execute("board.shape", &json!({"shape": "user", "x": 0, "y": 0, "text": "Customer"})).unwrap(), "id");
-    room.settle();
-    room.check();
-    room.s(0).execute("board.setStyle", &json!({"ids": [user], "shape": "mobileDevice"})).unwrap();
-    room.settle();
-    room.check();
-    assert!(matches!(room.server.document().node(user).unwrap().board, Some(BoardItem::Shape { shape: BoardShape::MobileDevice, .. })));
 }
 
 /// The outline draws as its own: the lines inside a server show where a plain rectangle's fill is

@@ -1,6 +1,6 @@
 use super::{
-    Done, FigApp, LeftTab, MobilePanel, NodeId, PANEL_DEFAULT, RightTab, Value, comments, dev_compare, dialogs, home, import_report, json, layers,
-    live, menus, missing_fonts, plugins_ui, present, tabs, updates_ui, versions,
+    FigApp, LeftTab, MobilePanel, NodeId, PANEL_DEFAULT, RightTab, Value, comments, dev_compare, dialogs, home, import_report, json, layers, menus,
+    missing_fonts, plugins_ui, present, tabs, versions,
 };
 
 use crate::i18n::tr_noop;
@@ -18,7 +18,6 @@ pub(crate) const TOGGLE_NOTES: &[(&str, &str, &str)] = &[
     ("view.snapPixel", tr_noop("Snap to pixel grid on"), tr_noop("Snap to pixel grid off")),
     ("component.multiEditVariants", tr_noop("Editing matching layers in all variants"), tr_noop("Editing one variant at a time")),
     ("pref.liveDrag", tr_noop("Redraw layers while dragging on"), tr_noop("Redraw layers while dragging off: only the outline moves")),
-    ("pref.followSpotlight", tr_noop("Following spotlights on"), tr_noop("Following spotlights off: your view stays when someone spotlights")),
 ];
 
 impl FigApp {
@@ -153,44 +152,17 @@ impl FigApp {
         self.ui.last_error = Some(msg);
     }
 
+    /// Put the web or mail address `url` on the clipboard and say so: FigCraft works offline and opens
+    /// nothing outside itself.
+    pub(crate) fn copy_link(&mut self, url: &str) {
+        self.clipboard_set_text(url);
+        self.toast(crate::i18n::trf("Copied {link}", &[("link", &url)]));
+    }
+
     /// Show an error as a toast, kept as the last error.
     pub fn show_error(&mut self, msg: String) {
         self.toast(msg.clone());
         self.ui.last_error = Some(msg);
-    }
-
-    /// Run a command that may talk to a server without waiting for it (the engine's
-    /// [`start_background`](Session::start_background)): `done` gets the result, at once or when
-    /// the answer arrives (the network wakes the window then); errors show as with [`run`](Self::run).
-    /// [`Session::waiting_for`] tells the panels to show that it's on its way.
-    pub fn run_background(&mut self, ctx: &egui::Context, id: &str, params: Value, done: Done) {
-        self.waiting.retain(|(c, _)| c != id);
-        let r = self.session.start_background(id, params);
-        self.handle_ui_requests();
-        match r {
-            Ok(Some(v)) => done(self, ctx, v),
-            Ok(None) => self.waiting.push((id.to_string(), done)),
-            Err(e) => self.failed(id, &e),
-        }
-    }
-
-    /// Stop waiting for command `id` (Cancel, or its window closed): its answer is dropped.
-    pub fn cancel_background(&mut self, id: &str) {
-        self.session.cancel_background(id);
-        self.waiting.retain(|(c, _)| c != id);
-    }
-
-    /// Hand the results of background commands that finished to what's waiting for them.
-    fn background_done(&mut self, ctx: &egui::Context) {
-        while let Some((id, r)) = self.session.take_background_done() {
-            self.handle_ui_requests();
-            let done = self.waiting.iter().position(|(c, _)| *c == id).map(|i| self.waiting.remove(i).1);
-            match (r, done) {
-                (Ok(v), Some(done)) => done(self, ctx, v),
-                (Ok(_), None) => {}
-                (Err(e), _) => self.failed(&id, &e),
-            }
-        }
     }
 
     /// Dev Mode (the Inspect tab): the canvas measures on hover without Alt and edits nothing;
@@ -248,10 +220,6 @@ impl FigApp {
                     }
                 }
                 "document.editSource" => self.edit_document_source(),
-                #[cfg(not(target_arch = "wasm32"))]
-                "agent.renameLayers" => crate::rename_layers::start(self, &r.data),
-                #[cfg(not(target_arch = "wasm32"))]
-                "agent.generateVector" => crate::generate_vector::start(self, &r.data),
                 // A document's variable link (`document.followLink`): the engine found the variable.
                 "variable.open" => {
                     if let (Some(c), Some(id)) = (r.data["collection"].as_str(), r.data["id"].as_str()) {
@@ -375,12 +343,11 @@ impl FigApp {
                     }
                 }
                 "preview.close" => self.ui.preview = None,
-                "open.help" => self.services.open_url("https://getartcraft.com/apps/figcraft"),
-                // A link in text activated while editing (`text.openLink`): the engine checked it
-                // is a web or mail link.
-                "open.url" => {
+                // A link in text or on a card (`text.openLink`, `board.openLink`): FigCraft opens no
+                // web page, so its address goes to the clipboard.
+                "link.copy" => {
                     if let Some(url) = r.data["url"].as_str() {
-                        self.services.open_url(url);
+                        self.copy_link(url);
                     }
                 }
                 // Edit in PhotoCraft wrote the image to `path`; when PhotoCraft can't start, the file is shown
@@ -464,7 +431,6 @@ impl FigApp {
                 }
                 "dialog.plugins" => self.ui.plugins_window = true,
                 "dialog.pluginSave" => plugins_ui::save_file(self, &r.data),
-                "dialog.cursorChat" => live::open_chat(self),
                 "window.new" | "window.focus" | "window.fullscreen" | "session.restore" => self.window_requests.push(r),
                 _ => {}
             }
@@ -475,42 +441,20 @@ impl FigApp {
     }
 
     /// Work safe from a logic-only callback (`App::logic`, which also runs while hidden) and from
-    /// a normal UI pass: consumed control work, live polling, background completions, autosave and
+    /// a normal UI pass: consumed control work, autosave and
     /// recovery deadlines. It never reads UI input, so it must not scan events, run shortcuts or
     /// lay out anything.
     pub fn background_tick(&mut self, ctx: &egui::Context) {
         #[cfg(not(target_arch = "wasm32"))]
         crate::dialogs::poll_watchface(self);
-        // The agents link follows the launcher's switch and the agent settings without a restart.
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(agents) = self.agents.as_mut() {
-            let consent = figcraft_engine::agents_consent(self.session.prefs.connect_agents);
-            agents.sync(&self.session.prefs.agents, consent, &self.session.prefs.agent_servers, &craft_ui::runtime::windows::WindowHost::of(ctx));
-        }
         crate::control::background(self, ctx);
-        self.restore.main_was = self.session.ds().ok().map(|d| d.uid);
-        // What happened in a live session (the network woke us for it).
-        let panels = plugins_ui::panel_windows_now(self);
-        if self.session.live_poll() {
-            if let Some(m) = self.session.message.take() {
-                self.toast(live::failure_text(&m));
-            }
-            self.background_done(ctx);
-            plugins_ui::wake_detached_panels(self, ctx, &panels);
-        }
-        // A pass applies others' batches for a limited time: the rest come next frame.
-        if self.session.live_backlog() {
-            ctx.request_repaint();
-        }
-        // Files that arrived without a command (joined, recovered) take the kept View toggles too.
+        // Files that arrived without a command (recovered) take the kept View toggles too.
         self.session.apply_view_prefs();
         // Widget timers fire here whichever window shows their file, even while it is hidden.
         self.widget_timers_tick(ctx);
         let now = self.clock.now();
         self.autosave_tick(ctx, now);
         self.auto_save_tick(ctx, now);
-        updates_ui::tick(self, ctx);
-        crate::plugins_ui::check_updates(self, ctx);
         crate::assets_panel::refresh_libraries(self, ctx);
         crate::assets_panel::forget_moved_publish_choices(self, ctx);
         // The timer music follows a pause, stop or 0:00 that arrived while the window is hidden;

@@ -301,45 +301,6 @@ fn a_midpoint_double_click_with_a_full_history_changes_nothing() {
 }
 
 #[test]
-fn a_midpoint_double_click_in_a_live_session_sends_nothing() {
-    use crate::live_tests::{push, relay, serve, session};
-    for double_click in DOUBLE_CLICKS {
-        let (mut s, script) = session();
-        s.execute("collab.host", &json!({})).unwrap();
-        let (mut server, me, welcome) = serve(s.doc().unwrap());
-        push(&script, vec![welcome]);
-        s.live_poll();
-        let id = two_islands(&mut s);
-        s.live_sync();
-        push(&script, relay(&script, &mut server, me));
-        s.live_poll();
-        script.lock().unwrap().msgs.clear();
-        let before = net(&s, id);
-        let history = s.undo_depth();
-        double_click(&mut s, id, (250.0, 0.0));
-        s.live_sync();
-        assert!(script.lock().unwrap().msgs.is_empty(), "nothing synced");
-        assert_eq!(net(&s, id), before);
-        assert_eq!(s.undo_depth(), history);
-        assert_eq!(selected(&s), island(&before, &RIGHT));
-        // With nothing selected (no transform box over the edge), a click there does add the
-        // point, synced once it is kept.
-        let off = page(&s, id, 150.0, 300.0);
-        s.pointer(&ev(PointerKind::Down, off.x, off.y)).unwrap();
-        s.pointer(&ev(PointerKind::Up, off.x, off.y)).unwrap();
-        let p = page(&s, id, 250.0, 0.0);
-        s.pointer(&ev(PointerKind::Down, p.x, p.y)).unwrap();
-        s.pointer(&ev(PointerKind::Up, p.x, p.y)).unwrap();
-        assert!(s.click_pending());
-        s.live_sync();
-        assert!(script.lock().unwrap().msgs.is_empty(), "not while the click waits");
-        s.settle_click().unwrap();
-        s.live_sync();
-        assert_eq!(script.lock().unwrap().msgs.len(), 1);
-    }
-}
-
-#[test]
 fn a_double_click_on_the_transform_box_edge_ends_its_gesture() {
     let mut s = Session::new();
     let id = two_islands(&mut s);

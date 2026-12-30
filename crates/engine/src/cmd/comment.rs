@@ -19,6 +19,22 @@ use crate::{Session, bad, spec};
 /// The name comments are signed with until the user sets theirs.
 pub const DEFAULT_AUTHOR: &str = "You";
 
+/// Initials for an avatar ("Ada Lovelace" → "AL"; "Claude (agent)" → "C": words that start with a
+/// letter or digit, when there are any; "?" for none).
+pub fn initials(name: &str) -> String {
+    let firsts = |alnum: bool| -> String {
+        name.split_whitespace().filter_map(|w| w.chars().next()).filter(|c| !alnum || c.is_alphanumeric()).take(2).collect()
+    };
+    let mut out = firsts(true);
+    if out.is_empty() {
+        out = firsts(false);
+    }
+    if out.is_empty() {
+        out.push('?');
+    }
+    out.to_uppercase()
+}
+
 /// The name of an AI agent that gave none.
 pub const DEFAULT_AGENT: &str = "AI agent";
 
@@ -252,7 +268,6 @@ pub fn follow_anchors(doc: &mut Document, before: &Document) {
 fn req_comment(cmd: &str, s: &Session, p: &Value) -> crate::Result<u64> {
     let id = match get(p, "link").and_then(Value::as_str) {
         Some(l) => parse_link(l).ok_or_else(|| bad(cmd, format!("not a comment link: {l}")))?,
-        // Ids made in a live session sit in their creator's id space, far above small indexes.
         None => id(p, "id").map(|i| i.0).ok_or_else(|| bad(cmd, "`id` must be a comment id"))?,
     };
     if s.doc()?.comment(id).is_none() {

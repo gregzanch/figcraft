@@ -3,14 +3,9 @@ use figcraft_engine::cmd::file::FileSnapshot;
 
 pub const MAX_CLIPBOARD_PNG_BYTES: usize = 256 * 1024 * 1024;
 
-/// Platform services the app crate provides (file dialogs, clipboard, URLs).
+/// Platform services the app crate provides (file dialogs, clipboard, sound).
 pub trait Services {
-    /// Where the in-app agent keeps `agents.json` (its providers and API keys): the app's
-    /// settings folder on the desktop. `None` in the browser, which keeps no keys.
-    fn agent_config_path(&self) -> Option<std::path::PathBuf> {
-        None
-    }
-    /// Private desktop profile used for the optional paste-image connection and image cache.
+    /// The private folder where the appearances matched for pasted images are kept.
     fn design_image_dir(&self) -> Option<PathBuf> {
         None
     }
@@ -113,12 +108,6 @@ pub trait Services {
     }
     fn clipboard_get_png(&mut self) -> Option<Vec<u8>> {
         None
-    }
-    fn open_url(&mut self, _url: &str) {}
-    /// Open `url` in place of the app where the platform has a place for it (a browser's own tab:
-    /// the prototype is left); elsewhere as [`open_url`](Self::open_url) does.
-    fn open_url_here(&mut self, url: &str) {
-        self.open_url(url);
     }
     /// Show the file at `path` in the platform's file manager (Finder, Explorer), selected where the
     /// platform can.

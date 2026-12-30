@@ -69,9 +69,9 @@ pub(crate) fn paste_event(app: &mut FigApp, event_text: Option<&str>, at: Option
         if dev_mode_refuses(app, "edit.paste") {
             return;
         }
-        let source = figcraft_engine::cmd::edit::design_clipboard_metadata(html);
+        let file = figcraft_engine::cmd::edit::design_clipboard_file(html);
         let text = sys_text.map(|t| t.into_owned()).unwrap_or_default();
-        crate::design_paste::paste(app, bytes, source, text, at);
+        crate::design_paste::paste(app, bytes, file, text, at);
         return;
     }
     // The text matching `last_copy` means the system clipboard still holds what we mirrored only
@@ -392,19 +392,12 @@ fn paste_on_board(app: &mut FigApp, text: &str, (cx, cy): (f64, f64), center: bo
             ));
         }
     } else if let Some(url) = figcraft_engine::board::web_address(text) {
-        // A card at once (centred in the view, or its top-left at the point), its preview when the
-        // page answers: offline it stays a card naming the address and site.
+        // A card naming the address and site (centred in the view, or its top-left at the point).
         let mut params = json!({"url": url});
         if !center {
             (params["x"], params["y"]) = (json!(cx), json!(cy));
         }
-        if let Some(card) = app.run("board.link", params) {
-            // Alongside any other card's preview still being read.
-            let started = app.session.start_background_each("board.linkPreview", json!({"id": card["id"]}));
-            if let Err(e) = started {
-                app.failed("board.linkPreview", &e);
-            }
-        }
+        app.run("board.link", params);
     } else {
         return false;
     }
@@ -431,7 +424,7 @@ fn with_pixel_size(png: Vec<u8>) -> Option<(Vec<u8>, (u32, u32))> {
     Some((png, dimensions))
 }
 
-pub(crate) fn decode_pasted_image(bytes: &[u8]) -> image::ImageResult<image::DynamicImage> {
+fn decode_pasted_image(bytes: &[u8]) -> image::ImageResult<image::DynamicImage> {
     use image::ImageDecoder as _;
     use image::error::LimitErrorKind;
     if bytes.len() > crate::MAX_CLIPBOARD_PNG_BYTES {

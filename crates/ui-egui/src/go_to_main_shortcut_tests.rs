@@ -9,8 +9,8 @@ use figcraft_engine::Session;
 use serde_json::json;
 
 use crate::layers_drag_tests::Ui;
-use crate::live_tests::{flat, has_text};
 use crate::present_tests::id;
+use crate::test_view::{flat, has_text};
 
 /// A component and one selected instance of it, headless.
 fn instance() -> (Ui, NodeId) {

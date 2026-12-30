@@ -9,187 +9,56 @@ it as a PNG. It speaks newline-delimited JSON-RPC 2.0 over stdio (MCP protocol `
 
 Build the CLI with `cargo build --release -p figcraft-cli` (the binary is
 `target/release/figcraft-cli`, `figcraft-cli.exe` on Windows), then register it with your agent tool
-as a stdio MCP server by its absolute path (the build does not put it on `PATH`). There are two
-setups: the agent works in the open FigCraft window, where you watch it, or in a session of its own
-without a window.
-
-### In the open FigCraft window
-
-1. In FigCraft, open **Preferences › Integrations › AI agents…** and tick **Let AI agents use this window** (off
-   by default; **Allow Agent Control** stays on). With the Craft suite's `AI-MCP` flag on, that
-   page has no such checkbox: turn on the ArtCraft Launcher's *Settings › AI agents* switch for
-   FigCraft instead (see below). FigCraft starts listening at once, no restart: on
-   a free loopback port (or the **Control Port** you set), with a token kept in an owner-only file
-   in its settings folder, and it publishes where in `agent-connection.json` there. Unticking it,
-   or turning Allow Agent Control off, stops it and removes the file. Only you can tick it: an
-   agent's request can't change these settings, over any channel.
-2. Register `figcraft-cli mcp` with both automation roots and no `--headless`. Like every agent
-   entry point it refuses to start without them. Every call carries them, and the window runs it
-   only while the folders it confines that call to lie inside them, checked with the very folders
-   the call then runs under: the agent folders (Preferences › Integrations › AI agents…; `Documents/ArtCraft/Agents/FigCraft` unless you picked your
-   own), or the roots FigCraft was started with. Otherwise the call says so and nothing reaches the
-   window. Giving the agent folder itself as both roots is enough. It picks its route when it
-   starts: if agents were still off then, it runs headless in those folders, so restart the MCP
-   server, or the agent tool, after turning agents on:
+as a stdio MCP server by its absolute path (the build does not put it on `PATH`). The agent works in
+a session of its own, without a window. The server opens no port and makes no connection: the agent
+tool starts it and talks to it through its standard input and output ([offline.md](offline.md)). What
+the agent tool does with what it reads (sending it to a model, for example) is up to that tool.
 
 ```sh
-/path/to/target/release/figcraft-cli mcp --automation-read-root /path/to/Documents/ArtCraft/Agents/FigCraft --automation-write-root /path/to/Documents/ArtCraft/Agents/FigCraft
-```
-
-```json
-{"mcpServers": {"figcraft": {"command": "/path/to/target/release/figcraft-cli",
-  "args": ["mcp", "--automation-read-root", "/path/to/Documents/ArtCraft/Agents/FigCraft", "--automation-write-root", "/path/to/Documents/ArtCraft/Agents/FigCraft"]}}}
-```
-
-Before every call the CLI reads `agent-connection.json` and signs in with the challenge handshake
-(the window proves it holds the token first, and the token never crosses the wire), so the client's
-configuration holds no port and no token, and FigCraft may start, quit or restart while the client
-stays connected. What agents ask the window to read or write is confined to the agent folder,
-`Documents/ArtCraft/Agents/FigCraft` (made when missing), or to the folders set on the AI agents
-page (shown with the `AI-MCP` flag; once set, they apply without it too), unless the app was started
-with automation roots of its own, which apply instead; agents can't change these settings
-(`pref.agents` refuses every request from an agent or the control channel), and the
-`agent_folders` tool tells an agent where it may work.
-
-Connecting a client and listing tools, prompts or resources leaves a closed app closed.
-A tool call or explicit resource read that finds FigCraft closed follows
-*When FigCraft is closed* (on the same page with the `AI-MCP` flag; start it by default): `launch`
-starts it and waits for it, `headless` serves a session without a window instead (in the agent
-folders, or the automation roots given to `mcp`), and `error` answers with an error that asks to
-open FigCraft. `--when-closed launch|headless|error` overrides the saved setting. The channel takes requests of
-up to 1 MiB and answers with up to 8 MiB: put large images in a file in the agent folder and open it
-rather than sending them inline. A Nightly never listens, and neither does a window started with
-`--control` (that channel stays the script's, see below).
-
-This is the same agent link every Craft app has (craft-libs `craft_automation::agents::AgentLink`).
-With the Craft suite's `AI-MCP` flag on, the ArtCraft Launcher's *Settings › AI agents › Let AI agents
-use Craft apps* decides instead of the checkbox, and the page adds the folders agents may open
-from and save to, *When FigCraft is closed*, and *Servers agents can reach* (none by default: each
-entry is a `ws://` or `wss://` address with no query or key that agents may join and publish to, as
-`--automation-allow-server` allows below).
-
-The older way still works for now: start FigCraft with `figcraft --control 7979` and register
-`figcraft-cli mcp --attach 7979` (deprecated, see the table below).
-
-### Without a window (headless)
-
-```sh
-/path/to/target/release/figcraft-cli mcp --headless --automation-read-root /work/project --automation-write-root /work/project/out
+/path/to/target/release/figcraft-cli mcp --automation-read-root /work/project --automation-write-root /work/project/out
 ```
 
 A generic MCP client configuration:
 
 ```json
 {"mcpServers": {"figcraft": {"command": "/path/to/target/release/figcraft-cli",
-  "args": ["mcp", "--headless", "--automation-read-root", "/work/project", "--automation-write-root", "/work/project/out"]}}}
+  "args": ["mcp", "--automation-read-root", "/work/project", "--automation-write-root", "/work/project/out"]}}}
 ```
 
 The server runs its own engine session with one untitled document, no window. Both roots are
 required and must be existing folders: every file a call reads must lie inside a read root or a
 write root, and every file it writes inside a write root; anything else is refused. FigCraft's own
 folders, which no call names (such as the icons folder), are not confined (see
-[Confining file access](#confining-file-access)). `--headless` keeps every call in that session.
+[Confining file access](#confining-file-access)). `--headless`, from configurations written for
+other versions, is accepted and changes nothing.
 
 Incoming lines are limited to **32 MiB before the newline**, including whitespace. The limit is
 enforced while reading: an oversized or unterminated frame stops at the first excess byte, returns
 JSON-RPC error `-32600` (`message too large`, null id), and closes the stdio session without reading
 the rest or dispatching later requests. Lines within the limit keep the same JSON-RPC behavior.
 
-The server lives in `crates/mcp` (`figcraft-mcp`) and is started by the CLI:
-
-| Command | Backend |
-|---|---|
-| `figcraft-cli mcp` (both roots) | **The open app**: chosen when the server starts. If agents may use FigCraft then (Preferences › Integrations › AI agents, or the ArtCraft Launcher's switch with the `AI-MCP` flag, see [Set up](#in-the-open-figcraft-window)), each call goes to the open FigCraft window while they still may, which runs it only while its agent folders lie inside the roots (otherwise the call fails and says why, with no fallback to headless); while it is closed, the saved *When FigCraft is closed* setting decides (start it by default), or `--when-closed launch\|headless\|error` instead. Otherwise the server is headless in the roots for its whole run: restart it after turning agents on. |
-| `figcraft-cli mcp --headless` | **Headless**: an in-process engine session with one untitled document. No window; renders with the CPU renderer. |
-| `figcraft-cli mcp --attach <port>` | **Attached** (deprecated, goes in a future release; it prints a line saying so): drives a running FigCraft app through its control channel (`figcraft --control <port>`). The user sees every change live. |
-
-`--attach` (deprecated) also takes `host:port`. The control channel only listens on 127.0.0.1, and every
-connection shows the app's per-launch token first: `--attach` reads it from the token file the app
-wrote for that port (or `FIGCRAFT_CONTROL_TOKEN`; see [control-protocol.md](control-protocol.md)). The app takes up
-to 60 s over each request; `--timeout SECONDS` (1–600) raises that for a client that sends big
-batches: `figcraft-cli mcp --attach 7979 --timeout 300`. Headless has no such limit.
-
-`save_file` in the open window or an attached app can take longer than that. A `.figcraft` save
-is written on the app's worker thread, so when its reply is lost or comes too late while the file
-is still being written, `save_file` keeps asking the app how that save went (`save.status`, see
-[control-protocol.md](control-protocol.md)) for up to 10 more minutes, then returns its real
-outcome. Allow for that wait when you set your own deadline for the call. If the app still can't
-say by then, `save_file` fails and asks you to check the file before saving again. A save that was
-refused, failed while writing, or never started fails at once.
-
-While an attached agent works, the app shows where, as it shows a person in a live session: its
-avatar, in a colour of its own and named as its comments are signed ("Claude (agent)", see
-Comments), joins the people row at the top of the right panel, and the canvas outlines the layers
-its last edit changed, or that it last selected, with its name. Both go 8 seconds after its last
-command, and only the file it works in shows them. This is display only: no undo step, nothing
-saved, nothing sent to a live session's other people, and nothing changes in what the agent may
-do. The avatar's menu offers **Follow agent** (`agent.follow {on?}`, `on` omitted toggles; it
-answers `{following, agent?}`): the view goes to the page of the layers the agent works on and
-fits them when they aren't all in view, after each of its commands, while a frame around the
-canvas says so; when the agent goes to another page itself, the view stays there with it, and
-starting to follow with none of its layers to show goes to the page it last worked on. The view
-follows one at a time: following the agent stops following a person in a live session
-(`collab.follow`), and following a person, or their spotlight, stops following the agent.
-**Stop following**, Escape, moving the view yourself or putting another tab in front stops it
-(a request that only names another file's `document` doesn't), and it ends when the avatar goes
-or another agent starts working in the file; with no agent at work in the open file
-`agent.follow` is refused.
-
-An attached agent's copies stay inside FigCraft: `edit.copy` and `edit.cut` fill the app's own
-clipboard, which the agent's `edit.paste` uses, but never the system clipboard, so nothing the
-agent does replaces what the user copied (or reads it: the agent's paste never takes what another
-app put there). The Copy as commands (`edit.copyAsText`, `edit.copyAsCss`, `edit.copyAsSvg`,
-`edit.copyAsPng`, `edit.copyLink`) write only the system clipboard, so for an agent they put
-nothing anywhere: read the CSS with `inspect.code` (`language: "css"`) and write SVG or PNG with
-`file.exportSvg` or `file.export`. To hand layers to another app, export them or let the user
-copy them in the window.
-
-Attached calls are never automatically replayed after a transport failure: the app may have
-applied the request before its reply was lost. The error reports that the operation may have
-completed; inspect the document before retrying an edit. The next explicit call reconnects.
-If that connection cannot be established, the error says the request was not sent.
-A reply from the app is read up to **512 MiB before the newline** (the largest window capture is
-256 MiB as base64). The backend stops reading a longer reply at the first byte past the limit and
-treats it like a lost reply: the connection is closed, the operation may have completed, and the
-next call reconnects. For larger exports, give `export` a `path` or lower the scale.
-A connection the app closed while it sat idle is noticed before the next request is written and
-replaced then, so a pause between calls is not an error.
-
-The app keeps answering while its window is minimised or covered by other windows (see
-`docs/control-protocol.md`): edits, inspection (`inspect_ui` too), pointer, key and text input and
-renders work as usual (minimised, each request to the app takes up to about 0.1 s; under Wayland,
-which can't report a minimised window, about half a second). Only a capture
-of the window itself (`screenshot` with `window`) needs it on screen: it is then an error at once;
-`screenshot` without `window` renders the document instead.
+The server lives in `crates/mcp` (`figcraft-mcp`) and is started by the CLI. It renders with the CPU
+renderer.
 
 ### A file open in a window and in a headless session
 
-A headless session (`--headless`, or a call made with no window) edits its own copy of the file in
+The session edits its own copy of the file in
 memory: the window sees nothing until the agent calls `save_file`. The open window notices that save
-by itself and reloads the tab in place (`file.refresh`, see [Control protocol](control-protocol.md)),
+by itself and reloads the tab in place (`file.refresh`),
 keeping the tab, its view and the selection that still exists. Close and reopen are not needed. A
 tab with unsaved changes of its own is not reloaded: the app says once for each such save that the
 file changed on disk, and *Revert to saved* loads the agent's version (or *Save as* keeps both). A save still being
-written, or one the app can't read, leaves the tab as it was and is tried again later. Through the
-ArtCraft Launcher, with the window open, the agent edits the window's own document and every change
-shows at once, with no save needed.
+written, or one the app can't read, leaves the tab as it was and is tried again later.
 
 ### Confining file access
 
-The roots below confine the session `figcraft-cli mcp` runs itself, with no window. On the open
-window's route the window confines each call to its agent folders (or the roots it was started
-with); every call carries the roots and the window runs it only while those folders lie inside
-them, checked with the folders the call then runs under. A server attached with `--attach` runs the commands inside
-the app instead, so the app confines them — from the flags it was started with, not from anything
-passed to the CLI.
-
 ```sh
-figcraft-cli mcp --headless --automation-read-root /work/project --automation-write-root /work/project/out
+figcraft-cli mcp --automation-read-root /work/project --automation-write-root /work/project/out
 ```
 
 ```json
 {"mcpServers": {"figcraft": {"command": "/path/to/figcraft-cli",
-  "args": ["mcp", "--headless", "--automation-read-root", "/work/project", "--automation-write-root", "/work/project/out"]}}}
+  "args": ["mcp", "--automation-read-root", "/work/project", "--automation-write-root", "/work/project/out"]}}}
 ```
 
 The two flags (the other Craft apps take the same ones) keep an agent to the folders you give it.
@@ -201,9 +70,7 @@ Each may be given more than once, as `--flag DIR` or `--flag=DIR`:
   written: /work/project/out`. Nothing is written and the server keeps serving.
 - Read and write authority are separate. With only `--automation-read-root` nothing can be written
   to disk (`export` and the export commands without a `path` still return the bytes). `mcp`
-  refuses to start unless both `--automation-read-root` and `--automation-write-root` are supplied,
-  headless or for the open window. Attached MCP takes neither flag; the attached app's roots govern
-  its file access.
+  refuses to start unless both `--automation-read-root` and `--automation-write-root` are supplied.
 - The roots must be existing folders: a missing one, or a file, stops the server at startup.
   `initialize`'s `instructions` name the folders, so the agent knows where it may work.
 - **What is covered:** everything a call does, because the engine reaches the file system through
@@ -218,11 +85,9 @@ Each may be given more than once, as `--flag DIR` or `--flag=DIR`:
   file, `library.add` and the library files open documents link to, `variable.import` /
   `variable.export`, `codeConnect.import` / `codeConnect.export`, `component.playground {path}`,
   `plugin.import {path}`, a development plugin's module read again from disk,
-  `plugin.directory.publish {path}` and its assets, `collab.recoverFile {path}`, and the headless
-  `ui.render` / `ui.screenshot` with a `path`.
+  and `ui.render` / `ui.screenshot` with a `path`.
 - **How paths are resolved:** a relative path is made absolute against the working directory of
-  the process that runs the command (the attached app's, not the server's, when attached; a
-  refusal says what the path was taken as), then its links are followed: the real path is what is compared and what is opened. For
+  the server (a refusal says what the path was taken as), then its links are followed: the real path is what is compared and what is opened. For
   a file that doesn't exist yet, its nearest existing folder is resolved and the rest must be plain
   names, so `..` below a folder that doesn't exist is refused, and so is a link that leads nowhere
   (writing through it would create its target, wherever that is). A path outside the roots gets
@@ -236,71 +101,13 @@ Each may be given more than once, as `--flag DIR` or `--flag=DIR`:
   refused too. A local volume's `\\?\Volume{…}\` path is let through. A link whose text is a native NT name
   (`\Device\…`, `\??\…`, `\GLOBAL??\…`) is refused as a device path, and so is a name that ends in a period or a space, in a
   path or as a link's target, since Windows trims it where it looks a name up.
-- **The network:** confined calls cannot reach a FigCraft or plugin server, except for
-  `collab.join`, `collab.publish` and `collab.share` to a server explicitly allowed with
-  `--automation-allow-server` (below), and `collab.reconnect` of a session on such a server. Hosting a file (`collab.host`, `collab.share {via: "local"}` or `{via: "private"}`), letting
-  people into a private session the window already hosts (`collab.invite`, `collab.admit`, `collab.decline`, `collab.outside`), team
-  libraries on a server (`library.check` refuses, and `library.updates` / `library.list` report the
-  refusal for each instead of the last version fetched), plugin directories and plugins' web requests remain refused with
-  `automation roots are set: commands don't reach the network …`. The app started with the flags
-  confines its own window too, so its sharing is off as well, except on the servers its own
-  `--automation-allow-server` flags name. One exception: a root on a network
-  share (a UNC path such as `\\server\share\…`, or a mounted network drive) is still a root, so
-  reading and writing inside it reaches that file server, and saving there sends the document to
-  it. Give only roots you would let the agent's files go to.
-- **Joining and publishing on one approved server:** add one or more
-  `--automation-allow-server wss://figcraft.example.com/` flags. Each URL must be a `ws://` or
-  `wss://` server address with no query or key, except the certificate pin below. A join link, or the server address of
-  `collab.publish {server}` and `collab.share {via: "online", server?}`, is accepted only when its
-  parsed scheme, host and port match an allowed server and its path is within that server's path
-  prefix. These are the only newly permitted network operations. A server that takes files only
-  with its key gets it in the publish address (`wss://figcraft.example.com/?key=…`) or in `key`,
-  never in the allowlist. Hosting on this computer or the local network, team libraries and plugin
-  directories remain blocked. Without this flag the network remains blocked, as before.
-
-  A session an app hosts with its own certificate (a private session, `collab.host` on the network)
-  has `cert=…` in its invite link. Allow it with that pin:
-  `--automation-allow-server "wss://192.168.1.20:47900/?cert=<the link's cert>"`. Only that one
-  certificate is then allowed there, and it is new each time the app starts sharing, so the flag
-  changes with it. An address without the pin never allows such a link.
-
-  A confined session publishes the document it has open, which it can only have opened from inside
-  its read roots: `open_file`, then `collab.publish {server: "wss://figcraft.example.com/?key=…"}`,
-  and `collab.peers` has the new file's edit and view links once the upload is done.
-
-  It also lets an agent join a file that was published once from the desktop app, or on the
-  server's machine with `figcraft-server files add design.figcraft` ([server.md](server.md)). Give headless MCP
-  the file's **edit link**, then call `collab.join` with it. The server-hosted document is the shared
-  source of truth: the agent's edits sync to the server and other clients in the live session, and
-  the server keeps confirmed edits after everyone disconnects. A later headless MCP process can
-  join again with the same link. The desktop app does not need to stay open on the publishing
-  machine. A local `.figcraft` file is not automatically kept in sync; use `file.saveAs` to save a
-  separate local snapshot inside a write root when needed.
-
-  For example:
-
-  ```sh
-  figcraft-cli mcp --headless --automation-read-root /work/designs --automation-write-root /work/designs \
-    --automation-allow-server wss://figcraft.example.com/
-  ```
-
-  The edit link is a file-specific secret; give it only to the agent and clients you trust. Use an
-  edit link, not a view link, when the agent must change the file.
-
-  The desktop app takes the same flag, for one window an agent drives through `--control` and a
-  person also publishes from or joins live sessions in: `figcraft --control 7979
-  --automation-read-root DIR --automation-write-root DIR --automation-allow-server
-  wss://figcraft.example.com/` lets the window, its control channel and `figcraft-cli mcp --attach`
-  reach that server, with the same matching rules. The app refuses to start when an allowed server
-  isn't a `ws://` or `wss://` address without a query, or when it is given without a root.
+- **The network:** no command makes a network request, confined or not. One thing to know: a root on
+  a network share (a UNC path such as `\\server\share\…`, or a mounted network drive) is still a
+  root, so reading and writing inside it reaches that file server through the operating system. Give
+  only roots you would let the agent's files go to.
 - Not confined: the app's own folders, which no tool names (preferences, Data Recovery copies,
-  plugins installed from a plugin directory, the system fonts, and the icons folder: `icons.search`
+  the system fonts, and the icons folder: `icons.search`
   lists its icon names and `icons.insert` reads an icon's SVG from it, also in a headless session).
-- `--attach` with either flag is a usage error: the app runs the commands, so only the app can
-  confine them. Start it with the same flags, `figcraft --control 7979 --automation-read-root DIR
-  --automation-write-root DIR` (see [Control protocol](control-protocol.md#confining-file-access)),
-  then attach as usual. The attached `screenshot` gets its PNGs from the app as data, so no
-  temporary file is written anywhere.
 - A path is checked, then opened: another program that swaps a folder for a link in between can
   still win that race. The roots keep an agent to the files it was given, not other software on the
   computer; if that matters, run the server as a user that can't change the roots' folders.
@@ -311,9 +118,9 @@ The headless server lays text out with the same fonts as the app: the fonts buil
 plus the installed system fonts, indexed once, the first time text is laid out (a session that
 never touches text never pays for it). So text sizes, auto layout and exports match what users see
 in the app. For renders that come out the same on every machine (CI), add `--no-system-fonts`
-(`figcraft-cli mcp --headless --automation-read-root DIR --automation-write-root DIR
+(`figcraft-cli mcp --automation-read-root DIR --automation-write-root DIR
 --no-system-fonts`) or set `FIGCRAFT_NO_SYSTEM_FONTS=1`: text then uses only the
-built-in fonts. Attached, the app's own fonts apply. The browser build has no system fonts.
+built-in fonts. The browser build has no system fonts.
 
 ## Configure a client
 
@@ -326,12 +133,8 @@ The Linux AppImage bundles the CLI: `FigCraft.AppImage cli <args>` runs `figcraf
 ### Claude Code
 
 ```sh
-# the open FigCraft window (turn on agents in Preferences › Integrations › AI agents… first)
-claude mcp add figcraft-window -- /path/to/figcraft-cli mcp --automation-read-root AGENT_FOLDER --automation-write-root AGENT_FOLDER
-# headless, confined to two folders
-claude mcp add figcraft -- /path/to/figcraft-cli mcp --headless --automation-read-root DIR --automation-write-root DIR
-# drive the running app (start it with: figcraft --control 7979); deprecated
-claude mcp add figcraft-app -- /path/to/figcraft-cli mcp --attach 7979
+# confined to two folders
+claude mcp add figcraft -- /path/to/figcraft-cli mcp --automation-read-root DIR --automation-write-root DIR
 ```
 
 Or in a project's `.mcp.json`:
@@ -339,7 +142,7 @@ Or in a project's `.mcp.json`:
 ```json
 {
   "mcpServers": {
-    "figcraft": { "command": "/path/to/figcraft-cli", "args": ["mcp", "--headless", "--automation-read-root", "/work/project", "--automation-write-root", "/work/project/out"] }
+    "figcraft": { "command": "/path/to/figcraft-cli", "args": ["mcp", "--automation-read-root", "/work/project", "--automation-write-root", "/work/project/out"] }
   }
 }
 ```
@@ -351,8 +154,7 @@ Or in a project's `.mcp.json`:
 ```json
 {
   "mcpServers": {
-    "figcraft": { "command": "/path/to/figcraft-cli", "args": ["mcp", "--headless", "--automation-read-root", "/work/project", "--automation-write-root", "/work/project/out"] },
-    "figcraft-app": { "command": "/path/to/figcraft-cli", "args": ["mcp", "--attach", "7979"] }
+    "figcraft": { "command": "/path/to/figcraft-cli", "args": ["mcp", "--automation-read-root", "/work/project", "--automation-write-root", "/work/project/out"] }
   }
 }
 ```
@@ -360,9 +162,7 @@ Or in a project's `.mcp.json`:
 On Windows, write the paths with doubled backslashes (`"C:\\Users\\me\\FigCraft\\figcraft-cli.exe"`)
 or forward slashes. A configuration that passes only `["mcp"]` stops at start (Claude Desktop says
 it failed to connect, and its log for the server reads `mcp requires both --automation-read-root
-and --automation-write-root`). Add both roots: around FigCraft's agent folder for the open window
-([Set up](#in-the-open-figcraft-window)), or with `--headless` for a session without a window
-whatever FigCraft's settings say, as above.
+and --automation-write-root`). Add both roots, as above.
 
 ## Conventions agents must know
 
@@ -626,16 +426,8 @@ whatever FigCraft's settings say, as above.
   it was opened with); a font this computer lacks keeps what the file had (#1025). `complete` is
   false when a layer or text style's font variables have more than 4,096 mode combinations: only
   that many are tried, so the list may be short; saving then keeps the file's other records and
-  its result carries a `warnings` entry saying the font record may be incomplete. On the desktop,
-  `font.download {family}` installs a family whose `source` isn't null (Google Fonts, Noto) from
-  the font store, in the background: pinned, checksum-verified files into the Craft apps' shared
-  font folder. It works only while the user has allowed downloading fonts, which only the user can
-  do, in the app's Missing fonts window; otherwise it is refused. Call it again for its progress
-  (`{state: downloading, done, total}`); once installed, the call fits the open document's text to
-  the font (`{state: installed, refitted}`). `font.downloads` lists the downloads and whether
-  downloading is allowed (`{allowed, downloads: [{family, state, error?}]}`), and
-  `text.fonts {downloadable: true, query?}` the font store's families that aren't installed, with
-  `query` in their name (the font menu's search lists them too). Fonts are indexed once
+  its result carries a `warnings` entry saying the font record may be incomplete. A missing font
+  isn't downloaded: install it on this computer. Fonts are indexed once
   per process: after installing one, `text.rescanFonts` picks it up (`{added: [families]}`), and
   `text.loadFont {path | data (base64)}` adds a font file without installing it (`{families}`).
   Text boxes keep the size they were measured at: both refit the open document's auto-sizing text
@@ -649,24 +441,19 @@ whatever FigCraft's settings say, as above.
   `textPosition` (`none`, `superscript`, `subscript`) is one as well, so `text.style` with
   `start`/`end` raises or lowers only those chars; it wins over the layer's `sups` / `subs`
   features, which move onto the chars the first time a position is set.
-- **Icon libraries** (desktop): `icons.libraries` lists the openly licensed icon sets FigCraft
-  can download (Phosphor Icons, Bootstrap Icons, Hugeicons Free and Tabler Icons under MIT,
-  plus Lucide under ISC and MIT), whether each is downloaded, and
-  whether downloading them is allowed (`{allowed, libraries: [{id, name, licence, variants,
-  installed, state?}]}`). `icons.download {library}` downloads one in the background: a pinned npm
-  archive, checked against its size and sha256, unpacked into FigCraft's icons folder. Like
-  `font.download`, it works only after the user allowed it with Download in the Icons tab, which
-  no command can do. Call it again or call `icons.libraries` for progress. `icons.search {query?,
+- **Icon libraries** (desktop): FigCraft reads icon sets from its icons folder and downloads none.
+  `icons.libraries` lists the openly licensed sets it knows (Phosphor Icons, Bootstrap Icons,
+  Hugeicons Free, Tabler Icons and Lucide), which of them are there, and the `folder` they go in: put a
+  set's SVG files there as `<library>/<variant>/<name>.svg`. `icons.search {query?,
   library?, variant?, limit?}` finds icons by name (`{icons: [{library, variant, name}], total}`),
   and `icons.insert {library, name, variant?, size?, color?, x?, y?}` places one as a frame of
   vector layers centred on the point (default: the middle of the view), `size` px wide (default
   24) and drawn in `color` (default black), and selects it (`{id}`). Variants: Phosphor
   `regular`, `thin`, `light`, `bold`, `fill`, `duotone`; Bootstrap `regular`, `fill`; Hugeicons Free
   `regular` (Stroke Rounded). Tabler (`tabler`) offers `regular` for outlines and `fill` for filled icons.
-  Lucide (`lucide`) has `regular`. For example, after `icons.download {"library":"hugeicons"}` finishes,
+  Lucide (`lucide`) has `regular`. For example, with that set in the folder,
   `icons.search {"library":"hugeicons","query":"home"}` lists matching names and
-  `icons.insert {"library":"hugeicons","name":"home-01"}` places one. FigCraft reads the SVG
-  shapes from the free package without running its code and stores its MIT licence beside the icons.
+  `icons.insert {"library":"hugeicons","name":"home-01"}` places one. 
   `icons.sketch {strokes, query?, library?, variant?, limit?}` finds icons by drawing: `strokes` is
   a list of strokes, each a list of points `[x, y]` or `{x, y}` (any units, y down, at most 20000
   points), and the answer is the icons ranked by how like the drawing their shape is
@@ -912,8 +699,7 @@ whatever FigCraft's settings say, as above.
 - Every mutation is one undo step (`batch` makes several one step). A failing command leaves the
   document as it was.
 - The `undo` and `redo` tools work on the file's whole history, on whichever page a step was
-  made; in a file of your own they show that page, in a live session the page shown stays
-  (unless it is gone or became a divider). The commands `edit.undo` / `edit.redo`, which Cmd/Ctrl+Z and the Edit
+  made; they show that page. The commands `edit.undo` / `edit.redo`, which Cmd/Ctrl+Z and the Edit
   menu run, work on the page shown by default and stay on it. They take back the newest step
   that changed layers on that page, on its own when steps on other pages came after it (those
   stay). A layer moved to another page counts on both pages, and a page's motion timeline
@@ -922,13 +708,12 @@ whatever FigCraft's settings say, as above.
   opening page too) belongs to the page shown when it was made, or, when that was the page
   deleted, to the page shown right after it; a step that only changed the
   file (a style, a variable, a setting, the page it opens on) belongs to every page. A step that changed styles, variables or settings goes back
-  only after the later steps and comes back before the earlier ones, in a live session too, and a main component goes back only after
+  only after the later steps and comes back before the earlier ones, and a main component goes back only after
   the later steps that made or changed its instances. With nothing to take back they return
   `{undone: false, elsewhere: {id, name, after}}` (`redone` for redo): the page the file's next
   step is on, or with `after: true` the page of a later step that has to be undone (or redone)
   first. Every image a layer uses stays in the file, whichever steps are undone or redone in
-  which order. In a live session the same goes
-  for your own steps, and the page shown never becomes a divider.
+  which order.
   `scope: "file"` gives them the file's history, as the `undo` and `redo` tools have it.
 - Programmatic calls never open dialogs.
 - Verify your work: `inspect_document` / `get_node` for numbers, `screenshot` for pixels.
@@ -967,15 +752,15 @@ a later step can use `{"$step": 0, "field": "ids/0"}` to target the first match.
 | `sync_mappings {direction, path?}` | Apply a code repository's `figcraft.connect.json` to the open design (`import`) or write the design's mappings to it (`export`); `path` defaults to that file in the server's folder. |
 | `select {ids}` | Replace the selection (`[]` deselects). |
 | `export {ids, format, scale \| size, path?, bleed?, cropMarks?, bleedMarks?, cmyk?, pdfQuality?, contentsOnly?, includeBoundingBox?, svgOutlineText?, svgIdAttribute?, svgSimplifyStroke?, vdCompat?, colorProfile?, quality?}` | png, jpg, svg, webp, pdf, xml (an Android Vector Drawable: `svgIdAttribute` writes `android:name`, `vdCompat` is `bestEffort` (default: approximated with a warning), `exact` (left out with a warning) or `ignore` (no warnings: overlapping layer opacity dropped, even-odd fills kept as `fillType="evenOdd"`, diamond gradients left out), and the result lists `warnings` for what was changed or left out), or `fig`: the whole file as `.fig`, experimental (see Exporting `.fig` files below), or `webm`: the page's Motion timeline as a video (`motion.export`, see Motion as WebM video; one layer in `ids`, else the whole current page); `size` is `2x`, `512w` or `512h`; `quality` is the JPG quality, 1 to 100 (default 90), and the WebM's (default 80). The image covers what the layers paint (shadows towards their offset, strokes, unclipped children, a mask group's mask; hidden layers take no room; a slice is its area with everything under it, or only the frame or group it sits in while `contentsOnly` is on); `contentsOnly: false` also draws every other layer showing in that area, `includeBoundingBox` exports the layers' own boxes; SVG: `svgOutlineText: false` keeps `<text>`, `svgIdAttribute` writes unique ids from layer names, `svgSimplifyStroke: false` writes every stroke as an outline; png, jpg and webp: `colorProfile` is `sameAsFile` (default: the document's profile), `srgb` or `displayP3`, the pixels converted (out-of-gamut colors clip) and the file tagged for it (PNG: `sRGB` chunk, or ICC and `cICP` for Display P3; JPG: ICC profile; WebP: ICC profile for Display P3, none for sRGB) (SVG, XML and RGB PDF output are always sRGB; PDF with `cmyk` is DeviceCMYK). The same options go in export settings (`export.add` / `export.update`). PDF: frames one page each (sized in points), anything else together on one page; print options: `bleed` (points or a length like `"3mm"`, `"0.125in"`), crop and bleed marks, CMYK colour and `outputIntent` (see Exports below), also taken by `file.export`, `file.exportLayers`, `file.exportFramesPdf` and stored per export setting by `export.add` / `export.update`; `pdfQuality` is `low`, `medium` (default) or `high`: how much the PDF's images are compressed (opaque RGB images as JPEG, at full size or else with fewer pixels, only when that makes the file smaller; CMYK and transparent ones with fewer pixels, drawn at the same size; `high` keeps them as they are), with page size the same, and text and vectors too, except those a layer effect (such as a blur) draws into one image with a picture, compressed with it, also taken by `file.export` and stored per export setting (`file.exportFramesPdf` always keeps images as they are); `run_command` `file.exportFramesPdf {page?, path?}` writes every top-level frame of a page. Without `path`, images come back as MCP image content, SVG as text, XML as text followed by `{format, bytes, warnings}`. Layers' own export settings: `run_command` with `export.add` / `export.update {index, size?, suffix?, format?}` / `export.remove` and `file.exportLayers {ids?, dir?, assets?}` (every layer once per setting, named `<layer><suffix>.<format>`, a slash in a layer name making a folder; `assets: true` exports the Inspect tab's assets instead: icons as SVG, images as PNG; `layout: "flutter" | "ios" | "android"` exports the layers as PNGs in that app project's folders instead: `2.0x/` and `3.0x/` folders, an `.imageset` with `@2x`, `@3x` and `Contents.json`, or `drawable-mdpi` … `drawable-xxxhdpi`, names in lower snake case). |
-| `screenshot {ids?, scale?, maxSize?, window?}` | PNG of the page (with background) or of layers, scaled to fit `maxSize` (default 1600). `window: true` captures the app window in front when attached, a window id (see Windows below) that window. |
+| `screenshot {ids?, scale?, maxSize?, window?}` | PNG of the page (with background) or of layers, scaled to fit `maxSize` (default 1600). |
 | `open_file {path, variables?, reload?}` / `save_file {path?}` | Open `.figcraft`, `.json` (FigCraft JSON or REST API file JSON with its variables, see below), `.fig` or FigJam `.jam` (best effort, see below), `.sketch` (Sketch 48 and newer, best effort), `.xd` (Adobe XD, best effort, with `warnings`), `.svg` (see Importing SVG below) or an image; save as `.figcraft`. `open_file` returns `opened` (for a file opened anew, a `summary` of `name`, `pages`, `layers` and `images`, and `warnings` or `repairs`; a file that was already open gives its `index`, with `stale: true` when the file changed on disk since that tab read or saved it; `reload: true` reads it again into the tab, refused while the tab has unsaved changes) and the document's `document` outline. `save_file` refuses to write over the open file when it changed on disk since the tab read or saved it (another session or app wrote to it), with or without `path`: a `path` naming the open file, or another spelling of it, gets the same check as a save without one. Through `run_command`, `file.revert` loads those changes (dropping the tab's unsaved edits) and `file.save {overwrite: true}` replaces them. |
 | `undo` / `redo` | Step through history. |
 | `pointer {kind, x, y, to?, steps?, tool?, shift, alt, cmd, space, pressure?, pressureTo?}` | Mouse gestures in page coordinates with the current tool: `click`, `double`, `drag`, `down`, `move`, `up`, `hover`. A dragged layer drops into the frame or auto layout slot under the pointer, except one inside a group, a boolean group or an instance (outside its slots), which only moves; with `space` (Space held) a dragged layer keeps its parent and only moves. `pressure` (0–1) is pen pressure; a drag goes from `pressure` to `pressureTo` (see Brushes and pen pressure). |
 | `key {key, shift, alt, cmd}` | A shortcut or key as if typed on the canvas (every default shortcut, tool keys, Escape, Delete, arrows, number keys for opacity, arrows that pan the view when nothing is selected; while editing text, the text shortcuts and then text editing keys). Keys are names like `A`, `0`, `Enter`, `ArrowLeft`, `=`, `/`, or egui's (`Plus`, `Questionmark`); `cmd` is Cmd on macOS and Ctrl elsewhere. |
 | `type_text {text, id?}` | Type into the text being edited, or replace the contents of text layer `id`. |
-| `inspect_ui {}` | Tool, view and status (and panels, timings and the app's `windows` when attached). |
-| `wait_for_changes {after?, timeoutMs?, topics?, limit?}` | Wait for new comment events in the attached app; returns pending events at once, else waits up to `timeoutMs` (default 20 s, max 25 s). Pass the returned `cursor` back to keep watching. Through the window's agent folders only events of saved documents in folders the agent may read are returned (see [Comments](#comments)). Headless returns immediately. |
-| `agent_folders {}` | Where FigCraft opens and saves files for agents: `{read_folder, write_folder, confined, roots}`, the folders this session's file access is confined to (the window's answer while it is open, otherwise the headless session's); `null` for a direction it may not use, `confined: false` (and `roots: null`) for a window attached with `--attach` that has no roots. `roots` is `{read, write, allowedServers}`: every folder that may be read and written, as confinement applies them now. |
+| `inspect_ui {}` | Tool, view and status. |
+| `wait_for_changes {after?, topics?, limit?}` | The comment events of this session after a cursor, without waiting (nothing else writes to it). Pass the returned `cursor` back for the later ones (see [Comments](#comments)). |
+| `agent_folders {}` | Where files may be opened and saved: `{read_folder, write_folder, confined, roots}`, the folders this session's file access is confined to; `null` for a direction it may not use. |
 
 ### Design context
 
@@ -1175,7 +960,7 @@ one undo step and returns the ids it made:
 - `board.sticky {x, y, text?, color?, author?, parent?}` → `{id, text}`: a sticky note (a square
   frame whose height grows with its note; its text size shrinks as the note gets longer). `color`
   is a board colour (`yellow orange red pink violet blue green gray`) or a hex colour; `author`
-  defaults to your name (`pref.userName`, or the one a live session gave you; `false` for none).
+  defaults to your name (`pref.userName`; `false` for none).
 - `board.nextSticky {id?, side?: right|below|left|above, edit?}` → `{id, text}`: a sticky of the
   same colour beside the selected (or edited) one; with `edit: true` the app goes on typing in it
   (`Shift+Cmd/Ctrl+Enter` in the app does both). On a shape it does what `board.addConnected` does:
@@ -1254,8 +1039,7 @@ one undo step and returns the ids it made:
   (no `folded`: the other way). Folded, the branches leaving the node and every node and branch
   under them, with the branches' labels, are hidden, and the map lays itself out without them; `count` is how many nodes hang
   under it. Unfolded, they show again where the layout puts them, and a fold made further down
-  stays. The flag is the node's own (`mindNode` with `folded: true`), so it is saved with the board
-  and synced in live sessions. A layer already hidden by hand when a fold reaches it is recorded on
+  stays. The flag is the node's own (`mindNode` with `folded: true`), so it is saved with the board. A layer already hidden by hand when a fold reaches it is recorded on
   the folded node (`keptHidden`) and stays hidden when it unfolds. A folded-away layer shown or
   hidden while folded (`object.toggleVisible`, `object.hideOthers`, `node.set {visible}`) stays
   hidden until the fold opens, then shows or stays hidden as asked. Deleting a folded node shows
@@ -1303,14 +1087,7 @@ one undo step and returns the ids it made:
 - `board.link {url, x?, y?, parent?}` → `{id, url}`: a link card (`link` with its `url`, one `http` or
   `https` address): a white card holding the address as its title and the site under it, 320 wide,
   centred in the view by default. One undo step.
-- `board.linkPreview {id?}` → `{id, title, description, site, picture}`: reads the card's page and shows the title,
-  description, site name and picture its head names (its sharing tags, else its `<title>` and its
-  `description` meta tag), the picture above the title and the description as one line under it,
-  ending in an ellipsis when it is longer (`description` is `null` when the page has none). Run again
-  (Refresh preview in the bar over one card) it updates the card to what the page says now, and takes
-  the description line out when the page no longer has one. One undo step. Only the desktop app reads pages (10 seconds at most, 4 MB at most, no cookies); the browser
-  build, scripts without the network and a server with automation roots refuse with a reason and leave the card as it was.
-- `board.openLink {id?}` → `{id, url}`: asks the app to open the card's page in the browser.
+- `board.openLink {id?}` → `{id, url}`: copies the card's address in the app; nothing is opened, and no page is read.
 - `board.shape {shape, x, y, width?, height?, text?, color?, parent?}` → `{id, text}`: a shape with centred,
   wrapping text: `rectangle roundedRectangle ellipse diamond triangle triangleDown parallelogramRight parallelogramLeft trapezoid pentagon hexagon octagon star plus arrowLeft arrowRight chevron speechBubble database queue document multipleDocuments file folder predefinedProcess manualInput internalStorage shield summingJunction or`
   (the toolbar's shapes), and the More shapes sets' `server cloud user firewall browser mobileDevice action state finalNode sendSignal receiveSignal page pageGroup milestone`.
@@ -1337,11 +1114,11 @@ one undo step and returns the ids it made:
   layer's box that put the end on that part of it (it leaves by `side`); caps are stroke caps (default an arrow at the
   end). An elbow goes around the objects it joins when the short way would cross them; a curved
   one leaves and arrives along the sides. The connector re-routes itself whenever what it joins
-  moves or resizes, also when someone else in a live session moves it; a deleted end stays where it
+  moves or resizes; a deleted end stays where it
   was as a point. `board.label {id, text}` sets its label (empty removes it).
 - `board.mention {name, id?}` → `{id, text, name}`: an @mention of `name` (a leading `@` is fine; 1
   to 80 characters on one line), bold and blue, kept in the text as a run that names the person, so
-  it saves, undoes and syncs in a live session with the text. While typing in board text it goes in
+  it saves and undoes with the text. While typing in board text it goes in
   place of the selection or the `@` typed before the caret, then a space, as picking a name from the
   `@` picker does in the app; otherwise at the end of the text of `id` (a sticky, shape, text, mind
   map node or connector; default the selection), and a connector without a label gets one. Typing
@@ -1349,7 +1126,7 @@ one undo step and returns the ids it made:
   Code blocks take none. `board.mentions {page?}` (a page id, or `"all"`; default the current page)
   → `{mentions: [{id, text, page, name, start, end}]}` lists them: the object holding each (a
   label's connector), its text layer and its chars. `board.people` → `{people, you}` gives the names
-  the `@` picker offers: the people of the live session, everyone in the comments and every name
+  the `@` picker offers: everyone in the comments and every name
   already @mentioned in comments or board text, once each in any case.
 - `board.reattach {id?, end: from|to, target, side?, at?}` → `{id}`: moves one end of a connector
   (default the selected one; its label stands for it) onto `target`, a layer id or an `{x, y}`
@@ -1399,8 +1176,7 @@ one undo step and returns the ids it made:
   when two enabled libraries have it. `tool.stamp {component, library?}` makes clicks place it.
   In the Stamp flyout a sticker is picked with a click; one in the Recents row or a library's group
   can also be dragged onto the board and is placed where it is let go (the six built-in cells below
-  them take clicks only). Only team libraries you added or checked (`library.check`) are asked
-  for their stickers; another is listed once it has been fetched. A recent library sticker's menu has "Show in its library", which scrolls to its
+  them take clicks only). A recent library sticker's menu has "Show in its library", which scrolls to its
   library's group.
 - `board.tape {x1, y1, x2, y2, pattern?: stripes|dots|grid|plain|image, path? | data?, color?}` →
   `{id}`: a see-through strip of washi tape 32 wide with torn ends, from the first point to the
@@ -1410,12 +1186,10 @@ one undo step and returns the ids it made:
   placed strips (the selection by default), keeping their colour and length; anything else
   selected is left, and a selection without tape is refused. `tool.tape {pattern?, color?}` (`W`)
   lays strips along drags, a short piece on a click, and stays until Escape.
-- `board.emote {kind: heart|thumbsUp|laugh|fire|clap, x, y}` → `{kind, x, y, shared, played}`: a
+- `board.emote {kind: heart|thumbsUp|laugh|fire|clap, x, y}` → `{kind, x, y, played}`: a
   reaction that floats up and fades at that point of the page for about 1.5 s. It is not an edit
-  (nothing in the file, no undo step); in a live session it goes to the others as a signal
-  (`shared: true` says it was sent; a host older than this version drops it). Within 0.15 s of your
-  last emote nothing plays, `played` is false and `retryIn` gives the seconds until one would, so
-  a stream can't flood a live session.
+  (nothing in the file, no undo step). Within 0.15 s of your
+  last emote nothing plays, `played` is false and `retryIn` gives the seconds until one would.
 - `board.ink {path | points, highlighter?, color?, select? (default true)}` → `{id}`: a marker (or
   wide, see-through highlighter) stroke.
 - `board.setColor {ids?, color}`: stickies and shapes take it as their fill, connectors and ink as
@@ -1494,8 +1268,7 @@ one undo step and returns the ids it made:
 `{"id": 4, "text": 5}` in a new board without an author name; a sticky with its author's name takes
 one more id). In a `batch`, step references (`{"from": {"$step": 1}, "to": {"$step": 2}}`, the `id`s steps 1 and 2 returned) avoid counting.
 
-Running a session on a board: a countdown and votes. Both are part of the board, so everyone in a
-live session sees the same, and neither is an undo step (undo leaves them as they are). On a
+Running a session on a board: a countdown and votes. Both are part of the board, and neither is an undo step (undo leaves them as they are). On a
 design file they refuse.
 
 - `board.timer {action: start|pause|resume|add|stop, minutes?}` → `{state, left, text, ends}`: one
@@ -1509,9 +1282,8 @@ design file they refuse.
   tracks: [{id, name}]}`: the loop this computer plays while a board's timer runs, kept with your
   preferences rather than in the file (omit everything to read it). `volume` is 0–1 (a number over
   1 or a `%` string is a percentage); muted, or at volume 0, nothing plays. The loops are made by
-  FigCraft from a few notes each. Each client plays its own music as the shared timer runs: it
-  starts with the timer, stops on pause, stop or 0:00, and goes on through a minute more; nothing
-  about it goes over the network. The desktop app plays it on the default sound output (PulseAudio
+  FigCraft from a few notes each. It
+  starts with the timer, stops on pause, stop or 0:00, and goes on through a minute more. The desktop app plays it on the default sound output (PulseAudio
   or PipeWire on Linux and the BSDs), and the browser through Web Audio once the page has had a
   click or a key; with no sound output the timer stays silent and the timer's popover says so.
 - `board.vote {action: start|cast|retract|end|clear|delete, …}` → the vote as `board.voteResults` gives
@@ -1559,7 +1331,7 @@ as its content. Its layers are built from the source and follow every change to 
   id (the link Copy link to selection gives), `[Spacing](figcraft://variable/VariableID:3)` names a
   variable of this file by its id. Ids match exactly. A click on such a link on the canvas selects the
   layer on its page and zooms to it, or opens the variable in the Variables window; a web or mail link
-  opens in the browser. A link whose layer or variable was deleted is drawn struck through in red and
+  is copied. A link whose layer or variable was deleted is drawn struck through in red and
   only says so when clicked; it is whole again when the layer or variable comes back.
 - Its layers are rebuilt from the source, so they are changed only through it: a layer moved,
   created or pasted into a document is refused (a plain paste with a layer of it selected goes on the
@@ -1580,16 +1352,15 @@ Commands:
 
 Documents are where a team writes the rules for its design (voice, spacing, which component to use
 when), so agents read them whole: the `design_documents` tool, and a `figcraft://markdown/{id}`
-resource per document in `resources/list`. The in-app agent is sent them with every conversation
-([harness](harness.md)).
+resource per document in `resources/list`.
 
 A library carries its file's documents as guidelines: `library.publish` takes every document with
 text along (but those whose name starts with `.` or `_`), and an edit of one alone is a change to
 publish. In a file that enables the library, `design_documents` lists them after the file's own,
 each as `{library, name, markdown}` with the library's name, and `unavailable: [{library, error}]`
 names a library whose guidelines couldn't be read. `library.list {documents: true}` gives each
-enabled library's `documents: [{name, markdown}]`; when a team library's server can't be asked
-(confined to automation roots, offline) they come from the version the file already has. The
+enabled library's `documents: [{name, markdown}]`; for a library
+kept on a server (a file from a version that had those) they come from the version the file already has. The
 Assets panel's publish form lists the documents that go along under Guidelines.
 
 ### Sections, handoff and arrow keys
@@ -1636,7 +1407,6 @@ on; `key` resolves keys the way the canvas does. Commands behind keys:
   the pointer, following it, until you let go.
 - `view.pan {dx, dy, big?}`: the arrow keys with nothing selected (`key ArrowRight` does the same)
   pan the view by 64 screen pixels a step, 320 with `big` (Shift).
-- `view.multiplayerCursors {on?}` (`Alt+Cmd+\`): show or hide others' cursors in a live session.
 - `view.outlinesHiddenLayers {on?}` and `view.outlinesObjectBounds {on?}`: what outline mode
   (`view.outlines`, `view.outlinesSelection`) draws besides the shapes: hidden layers, and the box
   of every layer whose outline isn't its box (groups, text, ellipses, vectors). What they draw can
@@ -1698,7 +1468,7 @@ on; `key` resolves keys the way the canvas does. Commands behind keys:
 - New files and pages: `file.new` gives its page the colour `#F5F5F5`. Only the app with its dark
   theme showing makes it `#1E1E1E`; headless sessions (the CLI, this server) have no theme.
   `page.add` gives the new page the current page's colour, wherever it runs. Text made with `text.create` or `node.create` is black whatever the page here; in the
-  app (the control channel, `--attach`) it is white on a dark page unless `props` name a `fill`,
+  app it is white on a dark page unless `props` name a `fill`,
   as the Text tool (`pointer` with `tool.text`) makes it everywhere.
 - `transform.rotationOrigin {on?}` (`Alt+R`): show or hide the selection's rotation origin handle
   (toggles without `on`); `transform.setRotationOrigin {x, y}` moves the origin (page coordinates),
@@ -1730,8 +1500,8 @@ on; `key` resolves keys the way the canvas does. Commands behind keys:
   `page.rename`, `page.move {id, index}`, `page.duplicate` ("Copy of …", after its source, with its colour,
   flows (starting at the copied frames), prototype settings and guides),
   `page.delete` (the last page that isn't a divider stays), `page.setOpening {id?}` (the page the
-  file opens on for everyone who opens or joins it, the current page when none is named, a divider
-  refused: a document change, so it syncs in a live session and undoes, #1817; the choice is saved
+  file opens on for everyone who opens it, the current page when none is named, a divider
+  refused: a document change, so it undoes, #1817; the choice is saved
   with the file and opens it for everyone, whichever page the saver was on).
 - `component.list`: each component's `folder` (the Assets panel's folders: its page, the frames
   holding it, then its name's slash parts) and `label` (the name on its tile).
@@ -1785,9 +1555,8 @@ on; `key` resolves keys the way the canvas does. Commands behind keys:
   Preferences ▸ Appearance ▸ Accent color). `color` is a preset name (`green`, the default, `blue`, `purple`,
   `orange`), `default`, or a hex colour (`#0D99FF`, `#08F`, with or without `#`); anything else is
   refused and the accent stays. The light and dark themes each derive readable shades of it.
-  Collaborators' colours do not change. Kept in the preferences as `accent` (`#RRGGBB`; not saved
-  for the default). Attached to an open window, this changes the desktop app's accent and it is
-  saved with its preferences; a `--headless` server changes only its own session, and the choice
+  Kept in the preferences as `accent` (`#RRGGBB`; not saved
+  for the default). This server changes only its own session, and the choice
   is gone when that process exits. Omit `color` to read it. Returns `{color, preset}` (`preset` is null for a
   custom colour).
 - `pref.toolForeground {color?}` reads or sets the Share label and active tool glyph colour.
@@ -1800,7 +1569,7 @@ on; `key` resolves keys the way the canvas does. Commands behind keys:
   refused, the error naming that command, unless `replace: true` takes it from it. Escape, Tab, and
   the arrows, Space, Enter and digits without Cmd, Ctrl or Alt stay with the canvas and the panels.
   Returns `{id, keys, shown, default, custom}`; with neither `keys` nor `reset` it just reads them.
-  Menus, tooltips, the Actions palette, the canvas, the control channel's `key` and MCP `key` use the
+  Menus, tooltips, the Actions palette, the canvas and MCP `key` use the
   new keys at once. `pref.shortcutsReset {}` puts every command's defaults back (`{reset}`: how many
   had their own).
 - `pref.shortcutsExport {path?}`: the keys the user chose as a shortcuts file (#3182):
@@ -1819,8 +1588,7 @@ on; `key` resolves keys the way the canvas does. Commands behind keys:
   (off by default; the desktop app's timer does it, so scripts still call `file.save`).
 - `pref.startOnHome {on?}`: the desktop app starts on the Home screen instead of reopening the
   windows and tabs open when it last quit (off by default; with nothing to reopen it starts on the
-  Home screen too; files named on the command line still open, and with nothing open `--control`
-  starts in a new file, so control callers have a document). The Home screen then offers Restore
+  Home screen too; files named on the command line still open). The Home screen then offers Restore
   last session.
 - `pref.keepUnsaved {on?}`: quitting the desktop app doesn't ask about unsaved changes: the files
   that have them are kept as recovery copies and open again, still unsaved, at the next start (off
@@ -1831,23 +1599,14 @@ on; `key` resolves keys the way the canvas does. Commands behind keys:
   isn't the last still asks, and so does a quit when the app can't keep recovery copies
   (Preferences then says so). The message at the next start says the files are from the app's
   last run, whether it quit or stopped unexpectedly.
-- `pref.followSpotlight {on?}`: someone starting a spotlight in a live session takes your view and
-  page along (on by default). Off, your view and page stay where they are; the spotlight still
-  shows (`spotlight` in `collab.peers`, the canvas banner) and `collab.follow {client}` or the
-  banner's Follow follows it by hand (that follow ends with the spotlight, or when someone else's
-  spotlight takes over); a follow of the presenter you had before their spotlight started outlasts
-  it. A value of `on` that isn't on or off is refused and changes nothing. The
-  browser keeps the setting across reloads.
 - `session.restore {session?}`: opens the windows and tabs the desktop app was left with again. Without
   `session` it restores the last run's session when this run started without it (else the one kept
-  with the preferences); with one, `{windows: [{tabs: [{path, branch?} | {server, file}, page?,
+  with the preferences); with one, `{windows: [{tabs: [{path, branch?, page?,
   view?: [cx, cy, zoom]], front?, rect?, scale?, maximized?, fullscreen?}]}` (`rect` in the
   points of the window's screen, `scale` that screen's pixels a point), those tabs open in that order
-  with their page and view. Returns `{windows, opened, joining (your online files on their way from
-  their servers), missing (names of files that are gone)}`; a file open already is used as it is.
+  with their page and view. Returns `{windows, opened, missing (names of files that are gone)}`; a file open already is used as it is.
   Headless there are no windows and no preferences file, so pass `session`: every window's tabs open
-  in the one session, and the first window's front tab is the active document. Attached,
-  `inspect_ui` reports the kept session as `session.saved`.
+  in the one session, and the first window's front tab is the active document.
 - `pref.language {language: system|en|bs|cs|ru|es|es-419|fr|de|pt-BR|ja|ka|ko|sv|vi|zh-Hans|zh-Hant|…}`: the app's interface language, applied live ("system":
   the OS or browser language; a language without a catalog shows English). Command ids, labels and
   every result stay English.
@@ -1989,8 +1748,7 @@ writes it as a manual offset). A key trigger takes a key or a combination (`{typ
 Alt, Shift and Cmd, all held and no others) or a controller button (`key: "Gamepad A"`; `Gamepad`
 followed by `A`, `B`, `X`, `Y`, `LB`, `RB`, `LT`, `RT`, `View`, `Menu`, `LS`, `RS`, `Up`, `Down`,
 `Left`, `Right` or `Home`: the standard layout, face buttons by position), which the player reads
-from controllers on Windows and in the browser and which the control channel presses with
-`ui.input {events: [{gamepad: "A"}]}`. `{type: "keyRelease", key}` takes the same keys and fires
+from controllers on Windows and in the browser. `{type: "keyRelease", key}` takes the same keys and fires
 as the key or button comes back up. On either, `delayMs` is a hold time (up to 600000): a press
 fires once the key has been held that long (letting go sooner cancels it) and a release only when
 it was held at least that long; without one, a press fires as the key goes down and a release
@@ -2101,13 +1859,12 @@ interactions, on by default; also in the presenter's Options menu) and whether i
 shows the size, colours and typography of the layer under the pointer (also the Inspect button in
 its bar); the options are kept for later presentations (in the presenter Z cycles them and R
 restarts). An Open link to an `http` or `https` address first shows a notice that the link leaves
-the prototype, with Open link, Cancel and "Don't show this again" (an `openUrl` action with
-`openInNewTab: false` then opens in the web build's own tab, leaving the prototype; the desktop app
-opens the browser either way); `proto.linkNotice {show?}`
-turns the notice on (the default) or off, kept with the desktop app's preferences (the web build
-keeps it until the page reloads). The player's state is
-in `inspect_ui` (`presenter`, `preview`: screen, scroll, `scale`, `zoom`, `pan`, the screen's
-`hotspots` and whether they are flashing, the `inspected` layer) when attached, and
+the prototype, with Copy link, Cancel and "Don't show this again": the app copies the address and
+opens nothing (an exported HTML prototype follows its links, `openInNewTab` included);
+`proto.linkNotice {show?}` turns the notice on (the default) or off, which copies at once, kept with
+the desktop app's preferences (the web build keeps it until the page reloads). The player's state is
+in the page API's `ui.inspect` (`presenter`, `preview`: screen, scroll, `scale`, `zoom`, `pan`, the
+screen's `hotspots` and whether they are flashing, the `inspected` layer), and
 `ui.set {presentScroll: [x, y]}` scrolls its screen (see [control-protocol.md](control-protocol.md)).
 The presenter's Options menu offers Responsive next to the size options (without a device) or
 Responsive / Fixed size (on one), the same `proto.settings {responsive}`; its flow picker lists each
@@ -2148,7 +1905,7 @@ up to the longest timeline (10 minutes), and one moved further starts early enou
 ### Local libraries
 
 A `.figcraft` file can be published as a library and used from other files (library files here;
-libraries kept on a `figcraft-server` for a team: [Team libraries](#team-libraries); the browser
+a library on a server is refused, and a file that used one still opens with what it copied; the browser
 build has no file system, so there the commands that read library files return an error).
 
 - **Publish** (in the library file): `library.publish {description?, include?, exclude?}` publishes
@@ -2217,70 +1974,6 @@ name and sets them this way);
   a missing main (`component.restoreMain` makes it a main here).
   A main component copied from a file that publishes it as a library pastes as an instance of
   it from that library (enabled the same way); a main that library doesn't offer pastes as a copy.
-
-### Team libraries
-
-A file kept on a `figcraft-server` ([`server.md`](server.md#team-libraries)) can hold a library that
-other files use through one of its share links. Each call waits for the server (a few seconds at
-most when it can't be reached).
-
-- `library.publishToServer {server?, key?, description?, include?, exclude?}` refuses requests from
-  a branch tab before uploading anything. Merge the edits with `branch.merge`, then publish from
-  the main tab. This publishes the next library version the server keeps under the file (selection and
-  per-asset versions as `library.publish`, following the server's version): `server` is an edit
-  link of the file, or omit it while the document is in a live session on a server with edit
-  access; with the server's address and key (`ws://host:47900/?key=…`, or `key`) the document is
-  kept there as a new file first and the result has its `file`, `edit` and `view` links. A view
-  link is refused. The document itself doesn't change (nothing to undo).
-- `library.add {path: <share link>}` enables it (a view link is enough; the file's team-list link,
-  `figcraft://join?…&file=…&team=1`, works too: the server is asked for the file's link each time,
-  so the document keeps no token, #2434); then `library.place`,
-  `library.applyStyle`, `library.bindVariable`… work as for library files. `library.list` and
-  `library.updates` ask the server for a newer version first (`"server": true` in the listing);
-  `library.acceptUpdates` takes it, overrides kept. The app's own background checks ask only about
-  team libraries added (`library.add`) or checked (`library.check {library?}`) on this computer,
-  so opening a file that names another one contacts nothing (#1097).
-- `library.usage {library?, days?}` → `{id, name, assetsKnown, assetActionsKnown, styles [{id, name, type, layers, files, insertions, detachments}], variables [{id, name, collection, layers, files, insertions, detachments}], instances, detached, detachesKnown, days,
-  insertions, detachments, actionsKnown, weeks: [{week, insertions, detachments}], files: [{name,
-  updated, instances, detached}], components: [{id, name, instances, files, detached, insertions,
-  detachments}]}`: what the files using it reported (each fetch reports the asking document's name
-  and its instances per component; then its detached and inserted instances per component;
-  `detached` adds up every detach, `detachesKnown` is false from a server that doesn't keep them).
-  `insertions` and `detachments` count the weeks that overlap the last `days` (1–365, default 30;
-  `week` is the week's Monday, seconds since 1970 UTC, and a week is listed only when something
-  happened in it). Placing, pasting or duplicating an instance counts once for its component.
-  Swapping credits the replacement component. Adding content to an instance slot credits the
-  components added there. Instances nested inside another instance count with their parent.
-  `actionsKnown` is false from a server that doesn't keep weeks. Every published component,
-  style and variable is listed, one nobody reported using with zeros; from a server that keeps
-  no style and variable reports (`assetsKnown` false) their `layers` and `files` are
-  `null`, unknown rather than zero. `library` is an
-  enabled team library; omit it for the active document's own library on its server.
-- `library.swap {from, to}` (any two enabled libraries, files or team; `from` may also be the id of
-  a removed library listed under `missing` in `library.list`). The Assets panel's Libraries view
-  groups retained copies by missing library ID and offers enabled replacements. The list includes
-  unused copies awaiting cleanup. When recovering a missing source, unmatched instances and their
-  mains keep their original style and variable links. The command re-points each matching instance,
-  style and variable copied from `from` to the published asset of the same name in `to` (variants
-  by name in their set, styles by name and type, variables by collection, name and type, modes by
-  name), keeping overrides; one undo step → `{components, styles, variables, unmatched: [names
-  still from `from`, including this file's collections that extend one of its collections],
-  dropped: [`from`'s copies nothing used before the swap, which it removed rather than moved: a
-  component imported but not placed, or whose instances were deleted; a variable imported but not
-  bound], removed (nothing of `from` was left, so it was removed)}`.
-- `library.relink {library? (an enabled library; all of them when omitted)}` links the frames a REST
-  import made of instances of library components: each keeps its component's library key, and
-  becomes an instance of the component with that key in the library (published from a REST import
-  of the library file, which keeps its mains' keys), copied in. The importer keeps the main
-  layer id within each keyed component. Relinking uses it to match renamed text and swapped
-  icons before comparing values. Files imported without these ids still use layer names. The
-  instance's text and boolean properties come from the frame's layers, so an edit made after
-  import stays. One undo step → `{linked, unlinked,
-  skipped: [{id, name, error}] (libraries that couldn't be read)}`; `unlinked` counts the frames
-  still waiting once the libraries it ran on are done, so with one library named it includes frames
-  another enabled library has. Refused while no library is enabled. A build pipeline does it in one step:
-  `figcraft-cli run relink.json --in screen.json --out screen.figcraft`, the script holding a
-  `library.add {path}` step and a `library.relink` step.
 
 ### Overrides and variants
 
@@ -2680,9 +2373,8 @@ and read state are its own, it can edit and delete only its own messages, and it
 Preferences is unchanged. It is set once per connection, so no command needs `author`; an `author`
 param still wins. In the app, comments act as the name from Preferences (`pref.userName {name}`,
 default "You"); only a message's author can edit or delete it. A first desktop start takes the
-operating system account's name into that preference instead of "You"; the CLI, this server and a
-`--control` run never ask the account (a `--control` run keeps a name already saved in Preferences),
-so what an agent signs is the same on every machine. Threads signed or `@You`-mentioned from before a profile took a real
+operating system account's name into that preference instead of "You"; the CLI and this
+server never ask the account, so what an agent signs is the same on every machine. Threads signed or `@You`-mentioned from before a profile took a real
 name stay in that person's Mine filter (and `@You` reports `you`); a file can't say which "You"
 wrote a message, so editing, deleting, reacting and read marks still go by the name a message was
 signed with. `@Name` in a
@@ -2712,8 +2404,8 @@ to its page, zooms to its frame (`fit`, the default, takes an area comment's who
 fit; `keep` doesn't move)
 and opens it in the app, and `comment.next {id?, dir?, …list params}` (`mentions` too) steps to the
 next or previous thread of a list the same way. Both return the thread as `comment.list` lists it,
-with each message's `mentions`. `comment.zoom {ids}` zooms in on a group of pins (their pins only, not an area comment's region). Comment ids made in
-a live session are large numbers (their creator's id space): pass them back as given.
+with each message's `mentions`. `comment.zoom {ids}` zooms in on a group of pins (their pins only, not an area comment's region). Comment ids can be
+large numbers (their creator's id space): pass them back as given.
 
 An agent can read every open thread as one resource (`figcraft://comments`) or call
 `comment.list`; `comment.prompt {ids?, page? (default "all"), filter? (default open), sort?,
@@ -2729,16 +2421,12 @@ resolve. Reply before resolving: `comment.reply` reopens a thread, so resolving 
 after leaves it open again. `auto_resolve: "no"` makes the agent reply and leave the thread for the
 user. Comments are the feedback queue for any MCP client.
 
-While attached, `wait_for_changes` long-polls the app's event log: `comment.added`, `comment.replied`,
+`wait_for_changes` reads the session's event log: `comment.added`, `comment.replied`,
 `comment.edited`, `comment.reacted`, `comment.resolved`, `comment.moved` and `comment.deleted` carry
 `{command, commentId, reply}`. Read the thread with `comment.list` after an event. A `batch` that
 rolls back reports none of its steps' events. The log keeps the newest 1024 events; `reset: true`
-means the cursor is ahead (the app restarted), and `dropped` counts events older than the retained
-window. An agent attached through the window's agent folders sees only events of documents saved
-in, or opened from, a folder it may read, as checked against the file the document came from: events
-of unsaved documents, of documents elsewhere, and of a document whose path has since come to lead to
-another file are left out. Headless returns immediately; the control method behind it is `events.poll` (see
-[control-protocol.md](control-protocol.md)).
+means the cursor is ahead (the server restarted), and `dropped` counts events older than the retained
+window. It never waits.
 
 ### Version history
 
@@ -2781,8 +2469,7 @@ and a file keeps the newest 20 autosaves (user versions are never dropped for th
 branch keeps the current main design in history, reusing its checkpoint when available, and adds
 `Merged “<branch>”`. If both designs cannot fit, the merge is refused and any active version preview
 stays open. `file.versionHistory` returns the same list and opens the panel in the app.
-The main file's version history and private branch histories stay local. On servers that
-synchronize branch histories, everyone in the session can see a shared branch's versions.
+The main file's version history and private branch histories stay local.
 
 ### Branches
 
@@ -2826,360 +2513,21 @@ branches). Driven with `run_command`:
 Each branch keeps its own version history: on a branch tab, `file.saveVersion`, `version.autosave`
 and the `version.*` commands (list, preview, restore, rename, delete, duplicate) act on the
 branch's versions, which are saved in the file with the branch and stay with it when it is merged
-or archived. On a branch shared in a live session, deleting a version deletes it for everyone,
-including a version someone else named after your copy of the history was last updated. To avoid
-deleting such a version, that history refuses `version.delete {auto: true}`, so delete autosaves
-by `id` or `index`. When the history is full, `file.saveVersion` is refused rather than dropping
-an autosave. Both restrictions also apply while reconnecting and when a merged or archived
-shared branch is reopened.
-
-In a live session, other participants can open shared branches. Private branches stay with the
-person who made them. A branch made in the session makes its ids in your own client space, far above
-the ids the main file makes, so the session server takes them. Everyone's edits on main while the
-branch is open are main's changes in the review (against the branch's own base), and conflicts
-with them are resolved as offline. `branch.merge` is one edit of the session document: everyone
-gets it, and it is one step of your own undo history. It is refused on a view or comment link. A
-branch made outside the session (or in an earlier one) merges too: the layers, styles, variables,
-collections and comments it adds lie in another id space, so they take new ids in your own client
-space as they merge (where a branch made in the session would make them), and everything that
-names them follows: parents, instances' mains, variable bindings, style links, prototype
-destinations and comment pins. A layer the main file deleted after such a branch was made, which
-the merge brings back (a conflict resolved for the branch), comes back under a new id in your space
-too. `branch.review` shows such a branch with those new ids, and `branch.updateFromMain` in the
-session gives them to it for good: from then on the branch makes its ids in your space like one
-made in the session. While a session is still starting, branch commands that need your
-client id wait for it.
-
-### Collaboration changes
-
-`collab.diff {against? (undo: the last undoable action, the default | saved: since the last
-save)}` returns `{changes, count, bytes}`: the change batch a live session would send for that edit
-(per-property `create` / `set` / `delete` and document-level changes, see
-`docs/collab-protocol.md`) and its binary size. It changes nothing. In a live session, where undo
-is per user (`edit.undo` / `edit.redo` take back only your own steps, see
-`docs/collab-protocol.md`), only `saved` applies.
-
-### Windows
-
-The attached desktop app can show files in several windows, each with its own tabs; the files,
-preferences, libraries and clipboard are shared. `run_command` with `window.new {path?, index?}`
-opens one (a new file, the file at `path`, or open file `index` moved out of its window) and
-`window.focus {id}` brings one to the front; `inspect_ui` lists them as `windows` (`id`, `main`,
-`title`, `files`, `active`, `focused`). Tools act on the window in front (the last one opened, focused or clicked):
-focus a window before working on its files, and pass its id to `screenshot {window}` to see it.
-Headless (one session, no windows) and in the browser the two commands do nothing.
+or archived. When the history is full, `file.saveVersion` is refused rather than dropping an autosave.
 
 ### Naming the document
 
-Tools act on the file in front, so with an attached app a tab the user clicks mid-task would
-change where the next edit lands. `run_command`, `batch`, `create_node`, `set_properties`,
+Tools act on the file in front. `run_command`, `batch`, `create_node`, `set_properties`,
 `inspect_document`, `get_node`, `select`, `export`, `screenshot`, `save_file`, `undo` and `redo`
 take an optional `document`: the file's `id` (in `run_command {command: "doc.list"}`, and the `id`
 of the `document` outline `open_file` and `inspect_document` return), the file's link
 (`figcraft://file/12`) or the path of an open file.
-A user can hand an agent a file open in the app: Copy file ID in its tab's right-click menu
-(Shift+F10 or the Menu key on a focused tab), or in File and the Actions palette for the file in
-front, copies its link, `figcraft://file/12`. Passed as
-`document`, the link names that file only, never a path, so a file saved under a name like `12`
-can't be taken for it. It lasts while the file stays open in that run of the app.
 The call acts on that file and ordinary reads and edits keep the tab in front. Explicit file/tab
 commands (`file.open`, `file.new`, `doc.switch`, `doc.nextTab`, `doc.previousTab`) and player commands
 (`proto.present`, `proto.preview`) keep the requested file in front, including successful commands
 inside a batch. Failed groups discard their UI requests and explicit selection. A
 file that isn't open is an error. `doc.list` gives an agent each open file's `id`, name and state, not
-where it is on disk (#1117). `screenshot {window}` captures what the window shows, so it
-needs the file in front. Over the control channel, `engine.execute`, `document.inspect`,
-`node.get` and `ui.render` take the same `document`; other methods refuse one naming a file behind
-the tab in front. Headless sessions take it too.
-
-### Live sessions
-
-People (and agents) edit one file together and see each other's cursors, selections and
-viewports. Both the headless session and the attached app can host and join (the web build can
-join but not host); each call takes in what happened since the last one and sends your edits (a
-joined file opens as a new document).
-
-Sessions are per document: every open document has its own session or none, and several run at
-once (host one document, join another, publish a third). They keep syncing while another document
-is active; there your presence is empty (no cursor, selection or view). An attached agent's own
-presence in the app (above) is never part of a live session's presence. The `collab.*` commands
-and `collab.peers` are about the **active document's** session (`doc.switch {index}` changes which
-one that is), and `sessions` in `collab.peers` lists them all. Closing a document ends its session
-only: a host stops hosting it, a guest leaves it.
-
-- `collab.share {via?, access?, server?, name?, expires?, port?, bind?}` shares the active document with a
-  **join code**, the short way to do what `collab.publish` and `collab.host` do. `via: "online"`
-  (the default) publishes it to the server in Preferences (`pref.publishServer {url?}`: the
-  FigCraft server unless changed; `{url: ""}` turns online sharing off, `{}` goes back to the
-  built-in one; `server` names another for this call, with `?key=…` when it needs its key) and
-  returns `status: "connecting"`; once `collab.peers` says `"live"`, `code` is the code to give
-  others (`K7M-2QX-9TD`) and `share` is `{via, access, shared, editCode, viewCode, commentCode, editLink,
-  viewLink, commentLink, expires}`: links and codes made for others (`published.edit` / `published.view` and `link` are
-  your own way in; keep them). `expires` (online, seconds since 1970, later than now) makes those
-  links and codes stop opening then: joining with them afterwards is refused with the date they
-  expired; without it they open until sharing stops, and links already given keep theirs. `access: "view"` (or calling again with it while shared) makes
-  `code` the view-only one, and `access: "comment"` the one for viewing and commenting (whoever
-  joins with it adds, replies to, reacts to and resolves comments but can't change the design;
-  `commentCode` is null from a server older than comment links, and asking for it then fails). A server older than join codes leaves `code` null: give
-  `share.editLink` / `share.viewLink` instead. `via: "local"`
-  hosts the document for people on the same network and returns at once with a longer `code`
-  (20 symbols, carrying this machine's IPv4 address, the port and the session's secret; `bind:
-  "local"` keeps it to this machine); it has an edit code, a view-only code and a comment code
-  (`share` lists all three, each with its link), and `access` picks which one `code`, `link` and
-  `url` are, as online. `port` and `bind` say where this app hosts the document: without
-  `via: "local"` (or `"private"`, below) it would go online, so they are refused. **Calling it publishes the
-  document to a server other people run: do it only when asked to share.** `collab.stop {}` stops
-  the sharing. Local: the session ends for everyone (`{ended: true}`). Online: `{ended: false,
-  shared: false}`: the others' links and codes are revoked and they are disconnected at once (with
-  their copy), while you stay in the file, which stays on the server, open only to you
-  (`share.shared` is false, `code` null); `collab.share {}` then shares the same file again with
-  new codes, `collab.leave {}` leaves it there, and `collab.manageFile {file, action: "remove"}`
-  takes it off the server (the file is recorded with your online files: see `collab.files`
-  below).
-- `collab.host {port?, bind?}` starts hosting the active document (a session that document was in
-  ends; other documents' sessions go on): `bind` is `"local"` (this
-  machine, the default), `"lan"` (the local network) or an interface address; the port is 47900,
-  or any free one when it's taken, as it is for a second hosted document (`port` picks one, 0
-  any). Returns the session as
-  `collab.peers` does, with `link` (`figcraft://join?host=…&file=…&token=…`) and `url`
-  (`ws://…/?file=…&token=…`); bound to any address but this machine's, the session serves TLS
-  with its own certificate and they pin it (`figcraft://join?server=wss://…&cert=…&file=…&token=…`,
-  `wss://…/?cert=…&file=…&token=…`; see `docs/collab-protocol.md`): both carry the session's secret, so share them only with people you
-  invite. `collab.stop {}` ends the active document's session.
-- `collab.join {code}` or `collab.join {link}` (a join code of either kind: spaces, dashes and
-  case don't matter, `O` reads as `0` and `I` or `L` as `1`; or a link in any form: an app's
-  invite, a `figcraft-server` share link, or the `ws(s)://…?file=…&token=…` URL; either parameter
-  takes either; either may end with `&node=<layer id>`, which the server never sees: once the file
-  is ready it opens on that layer's page with the layer selected and zoomed to, or on that page
-  for a page's id, and an id that isn't there opens the file as usual) returns at once with the new session (`session`, `status:
-  "connecting"`) and touches no other document's session. Its file opens as a new document, which
-  becomes the active one: poll
-  `collab.peers` until `status` is `"live"`. Until then the join shows on the document it was
-  started from when that one isn't in a session itself, and in `sessions` either way, where it
-  becomes `"failed"` with a `reason` when it can't be joined ("No session with that code", "That
-  code has expired or its sharing was stopped", "Couldn't reach the server (…)", too many wrong
-  codes from your address, a wrong token, a full
-  session, a revoked link, an unreachable host, a `wss://` server whose certificate isn't trusted:
-  see `FIGCRAFT_CA_FILE` in [`server.md`](server.md#behind-a-reverse-proxy-tls)). `collab.leave {}`
-  leaves the active document's session (or ends a join started from it that is still on its way
-  or failed), and `collab.leave {session}` the session with that id (from `sessions`), whichever
-  document is active; the synced document stays open as your copy. `collab.reconnect {}` acts on
-  the active document's lost session: a reconnect that is waiting tries now, and a session you
-  joined that couldn't go on is joined again in its tab. A dropped connection keeps reconnecting
-  until you leave (see *Reconnect* in [`collab-protocol.md`](collab-protocol.md)).
-- `collab.publish {server, name?, key?}` puts the active document on a `figcraft-server`
-  ([`server.md`](server.md)) and syncs it from there (as that document's session; others go on): `server` is the address
-  `figcraft-server key` prints (`ws://host:47900/?key=…`; or give `key` separately), `name` the
-  file's name (default: the document's). It returns at once with `status: "connecting"`; the
-  document is read-only until the upload is done, then `collab.peers` has `published: {server,
-  file, name, edit, view}` with the file's first edit link and view link (they carry their
-  tokens: share them like passwords). Someone joining with the view link gets `access: "view"`:
-  every edit on the synced document is refused with "View only: …" (the server refuses them too).
-  With a comment link (`access: "comment"`) the comment commands work and sync, and every other edit
-  is refused with "Can comment: …".
-  On a server open to the public ([`server.md`](server.md#running-a-public-server)) `server` needs no
-  key (`wss://figcraft.example.com/`): `published` then also has `owner` (the owner token, shown this
-  once: keep it) and `expires` (when the server deletes the file unless someone opens it, seconds
-  since 1970), and `hosting` says who runs the server. So does a server that keeps a workspace for
-  its team ([`server.md`](server.md#a-workspace-for-the-team), `team_publish`), with `expires` null:
-  the file is on its team list (`collab.files {refresh: true}`, `team`) for everyone at once. A
-  server that isn't open answers that it takes files only with its key (`reason` in `collab.peers`).
-- `collab.serverInfo {server}` → `{open, operator, terms, idleDays, maxFileMb, expires}`: what a
-  server says about its hosting, before publishing (`open`: no key needed; `idleDays`: how long
-  files published without the key are kept unopened, null when they are kept). A server older
-  than open hosting is reported as taking files only with its key.
-- `collab.embedCode {target?, id?}` → `{code, url}`: an `<iframe>` that shows the open file
-  read-only and live in another page, for a file shared online (`collab.share`) or published.
-  `target`: `file` (default), `frame` (layer `id`, default the one selected, zoomed to) or
-  `prototype` (played from frame `id`, default where Present starts). `url` is the server's
-  browser build (its `web_url`) at `embed`, with the file's view link in the fragment. Refused
-  when the file has no view link on a server, the server names no browser build, or is older
-  than embed codes ([`server.md`](server.md#embedding-a-file-in-another-page)).
-- `collab.files {refresh?}` → `{files: [{server, host, file, name, created, opened, shared, code,
-  viewCode, state, expires, session, document, hasOwnerToken}], problems: [{server, host, state,
-  reason}], max}`: **your online files**, the files this session (or, attached, the app with its
-  saved preferences) put on a server without the server's key, most recently opened first. `file`
-  is the id the other commands take; `shared` says whether others get in now, with `code` /
-  `viewCode` to hand out; `session` and `document` name the session and open document a file is
-  in, or are null. Without `refresh` nothing is asked of any server and `state` is what was last
-  heard (`"unknown"` until asked). `refresh: true` asks each server once what became of its files:
-  `"online"`, or `"gone"` (removed, or expired unopened); a name changed elsewhere and links
-  revoked elsewhere are taken over. A server that can't be reached, or is older than the request,
-  is listed in `problems` (`state: "offline"` with the `reason`, or `"unsupported"`) and its
-  files stay as they were. **Owner tokens and your own links are never in the result**
-  (`hasOwnerToken: true` stands for the token); they are kept with the preferences. The headless
-  session keeps its list only while it runs: note `published.owner` from `collab.peers` if a file
-  must be managed after it ends.
-- `collab.openFile {file, server?}` joins one of your online files again as its owner →
-  `{session, status: "connecting", document, alreadyOpen, file, server, name}`; it opens as a new
-  document (poll `collab.peers` until `"live"`), where `collab.stop {}` and `collab.share {}` stop
-  and start its sharing. A file that is open already becomes the active document instead
-  (`alreadyOpen: true`, `document` its index). `server` is needed only when files on several
-  servers share an id. A file whose `state` is `"gone"` is refused.
-- `collab.forgetFile {file, server?}` → `{forgotten, file, server, onServer}` drops a file from
-  the list **on this computer only**: the file stays on its server (`onServer`) until it expires,
-  and can't be managed from here again. To take it off the server use `collab.manageFile {file,
-  action: "remove"}` instead.
-- `collab.recoverFile {path, file, server?, session, client, seq}` is what the desktop app's crash
-  recovery runs for the copy of an online file (the last three come from the note beside the
-  copy): it joins the file as its owner and keeps the copy until the file arrives, then discards
-  it (the server has everything), applies its unconfirmed changes on top as one synced edit, or
-  opens it beside the file as "<name> (recovered copy)"; a file that can't be joined opens the
-  copy as an unsaved document. Returns `{session, status: "connecting"}`.
-- `collab.manageFile {file, action, server?, owner?, …}` manages a file published without the key,
-  with its owner token. `server` and `owner` default to what is recorded for one of your online
-  files (`collab.files`); give both for a file that isn't recorded here. `links` → `{links: [{id,
-  access, label, created, expires}]}`; `createLink {access?: view|edit, label?, expires?}` → `{id,
-  access, link, expires}` (a new share link, shown once); `revoke {link}` (whoever joined with it
-  is disconnected); `share {expires?}` → `{shared: true, code, viewCode, editLink, viewLink,
-  expires}` (new links and join codes for others; the same ones when it is shared already) and `unshare` → `{shared: false, …}` (the recorded links
-  and codes are revoked and whoever joined with them is disconnected; the file stays yours on the
-  server); `rename {name}` (its name on the server and in your list) and `remove` (the file is
-  deleted from the server, whoever is in it is disconnected, it leaves your list and a session
-  open on it here ends, its document staying open as a copy) → `{done}`. A wrong token, or
-  another file's, is refused. With the server's key instead of an owner token (`key`, or
-  `?key=…` in `server`) it manages any file on that server as its operator, those published with
-  the key included.
-- `collab.serverFiles {server, key?}` lists every file a server keeps, asked with its key (`key`, or
-  `?key=…` in `server`) → `{files: [{file, name, created, updated, people, bytes}]}`; each `file`
-  goes to `collab.manageFile` with the same server and key. Home ▸ Online ▸ Files on a server… is
-  the same in the app.
-- `collab.report {reason}` (at most 500 characters) reports the file you joined on a server to its
-  operator → `{sent}`; the session's message says when the server kept it, or why not (ten an hour
-  per address). Servers older than this version don't take reports (`hosting` is null).
-- `collab.peers {}` → the active document's session: `{available, canHost (false in the web
-  build), session (its id; null when the document isn't in a session: then `status` is `"off"`
-  and the rest is null or empty), status
-  (off|connecting|live|reconnecting|failed), reason?,
-  attempt?, role (host|guest), me, name, color, fileName, pages, link, url, address, network,
-  access (edit|view|comment), readOnly (the active document can't be edited now: view only,
-  comment only, or being published), published (a file you published: {server, file, name, edit, view, owner, expires}),
-  code (the join code to give others when the document was shared with `collab.share`, else
-  null), share ({via: online|local|private, access, shared, editCode, viewCode, commentCode, editLink, viewLink,
-  commentLink}, or
-  null; `shared: false`: your file on a server, not shared now),
-  hosting (what the server of the file you're in says: {open, operator, terms, idleDays, maxFileMb,
-  expires}, or null),
-  follow, signals (the host passes cursor chat and spotlights on), chat (your cursor chat),
-  spotlight (who spotlights, or null), spotlighting (you do), syncing (the document arrived),
-  document (the index of the synced open document),
-  editing (the text layer you are typing in: {node, layer, caret, selection}, or null), peers: [{id,
-  name, color, editing (the text layer they are typing in, same shape, or null), chat (their open
-  cursor chat message, or null), presence: {cursor:
-  [page, x, y], selection: [ids], viewport: [page, x, y, w, h], editing_text: {node, caret,
-  selection?}}}], sessions: [{session, document (the index of its open document; null for a join
-  on its way), status, reason, role, fileName, link, peers (how many others are in it)}]}`.
-  `sessions` is every session of the app, whichever document is active. Carets and selections
-  count characters; someone's typing syncs when they
-  finish, so their caret may be past the end of your copy until then. Starting `text.edit.begin`
-  in a layer someone else is typing in sets the message "<name> is editing this text too: the
-  version finished last is kept" (both edits sync as whole values when each person finishes; the
-  last one wins).
-- `collab.cursor {x, y}` puts your cursor at a page position (omit both to hide it): an agent's
-  pointer. Your selection, page and view go out by themselves when they change.
-- `collab.follow {client}` follows that person's viewport; `collab.follow {}` stops (so does any
-  pan or zoom of your own, or Escape).
-- `collab.share {via: "private", access?, port?, bind?}` hosts the active document privately: always
-  encrypted, no server, no join code, and nobody gets in until you let them. `collab.peers` then has
-  `private: {waiting: [{id, name, address, access, code, showsCode}], invites: [{id, access, link,
-  url, near}]}` (the invites nobody has used), and `link` is the latest of them, with
-  its access in `share.access` (both null once every invite is used). While automation roots confine
-  the app, `waiting`, `invites`, `link` and `url` are null: an invite is a secret for one person.
-  `collab.invite {access?: "edit" | "comment" | "view"}` makes another → `{invite, access, link, url, near}`: each is
-  for one person and works once. `near` is null, or while other networks can join (`collab.outside`)
-  `{link, url}`: the same invite with this computer's own address, for someone on its network.
-  `collab.admit {request}` lets in who waits as `request` (an `id` in
-  `waiting`), `collab.decline {request}` turns them away and ends their invite; both return
-  `{request, name, admitted}`. `collab.admit` fails, and says why, when they didn't get in: they
-  stopped waiting, someone at their address was removed, or the session is full. `collab.decline`
-  fails when the session knew they had stopped waiting (nothing is turned away then, and their invite
-  stays valid). It learns that only at its next word to them, some seconds after they hung up:
-  declined before that, their invite ends as if they still waited, so make another
-  (`collab.invite`). Either fails when the session doesn't answer within two seconds, and then nothing is done, now or
-  later: whoever waits still does. So does `collab.invite`. An option given as `null`, a list or an object is refused in the commands that share (`collab.share`, `collab.host`,
-  `collab.publish`, `collab.invite`, `collab.outside`), and nothing is shared: leave an option out for its default. So are parameters that aren't an object, except
-  `params: null` in `run_command` and `batch`, which is the same as leaving `params` out: the
-  defaults, so `collab.share` goes online. A name is whatever
-  was typed, without the characters that can't be seen: have the person read out the code their app shows and compare it with `code`. Theirs is
-  `sessionCode` in their `collab.peers` while they join: always read it from `sessions[]`, in the
-  entry whose `session` is the id `collab.join` returned. The top-level `sessionCode` is the open
-  file's session, which may be another one (a session the file was in already, or a later join).
-  `showsCode` false: their app is from before private sessions and shows none. FigCraft 0.19.0 and
-  later can join. `collab.outside {on?}` (default true) asks the home router to let people on other
-  networks reach the session, which opens that port to the internet while it is on; `private.outside`
-  then is `{status: "off" | "asking" | "open" | "failed" | "kept", address?, reason?, port?, router?}`, and the invites not
-  used yet name the open address (`kept`: the router at `router`, its address on your network, didn't
-  remove outside port `port`, so remove the FigCraft entry for that port in its settings; it stays
-  `kept` until a private session of this app, this one or another, opens that same port on that
-  router). Turned off, or closed by the router, it turns away whoever came that way and still waits
-  (their invite stays valid); people already let in stay. A `collab.outside` request that
-  is refused changes nothing, so what was open stays open: `{"on": "false"}` (`on` must be `true` or
-  `false`), no private session, or automation roots that confine the app. An attempt to open that
-  fails is different: it leaves other networks closed, also when they were open before, with status
-  `failed` (or `kept`, when the router still has a port of an earlier attempt). So don't take an error for closed: to let
-  nobody else in that way, send `{"on": false}` and read `private.outside.status` in `collab.peers`. `off` and `failed`: closed. `asking` and `open`: not
-  closed. `kept`: the session lets nobody in that way any more, but the router may still have the
-  port open. After `{"on": false}` the status is `off` at once, and becomes `kept` a moment later if
-  the router didn't remove the port (within some 10 seconds, longer if it was still busy with an earlier request). Quitting the app waits for
-  the router to close the port, at most 8.5 seconds; a port it kept, or gave no word on by then, is told at the next start. The router
-  leads people to one of ports 47901 to 47916, on which the session listens only while this is on; `port`
-  can't name one of them for a session on the network. While
-  automation roots confine the app, `collab.invite`, `collab.admit`, `collab.decline` and
-  `collab.outside` are refused, whatever servers are allowed.
-- `collab.removePerson {client}` removes that person from the session: they are told the session
-  is over for them (they keep their copy and don't reconnect), and their address can't join the
-  file again while the session runs. Only the person hosting, or the owner of a
-  file on a server (with its owner token), can; a server older than this request says it can't.
-  Returns `{removed, name}`.
-- `collab.cursorChat {text}` shows `text` next to your cursor for everyone in the session (put the
-  cursor somewhere first with `collab.cursor`): at most 100 characters, control characters become
-  spaces, `""` closes it. Others see it fade 5 seconds after its last change, so send it again to
-  keep it up. Without `text` it opens the chat box in the app (`/` on the canvas), which a
-  programmatic call never does: it returns `{open}`. Others' messages are each peer's `chat` in
-  `collab.peers`.
-- `collab.spotlight {on?}` (no `on`: switch) asks everyone in the session to follow your view and
-  page; people who join later follow too, and anyone who pans or zooms stops following (the
-  spotlight goes on; they can follow again). People with `pref.followSpotlight` off stay where they
-  are and can follow by hand. Someone else's spotlight takes over yours. Returns
-  `{spotlighting}`. Both commands need a live session whose host is this version or newer (`signals`
-  in `collab.peers`); otherwise they say why.
-- `collab.highFive {peer}` → `{peer, name, answers}` raises your hand at your cursor to `peer`
-  (a client id from `collab.peers`), for everyone in the session to see. `answers` is true when
-  their hand is up for you here, so yours answers it. The host decides, on its own clock,
-  whether the two hands met within 4 seconds and tells everyone, you included, a moment later:
-  then both cursors play a high-five (`clapped` on both hands in `collab.peers`). Otherwise your
-  hand waits 4 seconds for theirs, then fades. At most one a second (sooner
-  is refused, and the host drops it too); never in the file or the undo history. `collab.peers`
-  gives each hand that is up as `highFive: {to, clapped}` (yours at the top level, others' on
-  each peer). It needs a live session whose host takes high-fives (`highFives` in
-  `collab.peers`); a host that reads signals but is older than high-fives is refused with the
-  reason, and nothing is sent. In the app, waving the pointer itself quickly side to side next
-  to someone's cursor does the same (not the view panning under it, and not while dragging).
-- `collab.emote {kind: heart|thumbsUp|laugh|fire|clap, x?, y?}` → `{kind, x, y, shared, played}` plays a
-  reaction in the open file's live session, a design file or a board: a few copies float up and
-  fade over about 1.5 s at that page point, for you and everyone in the session, shown with your
-  name. Without `x` and `y` it plays at your cursor in the session (`collab.cursor`). It is not an
-  edit: nothing goes into the file or the undo history. It needs a live session whose host reads
-  signals, and the file in front must be the session's file; otherwise it says why. The host passes
-  emotes on within its signal rate limit, dropping the excess, and a host older than emotes drops
-  them (`shared: true` says it was sent, not that it arrived). Within 0.15 s of your last emote
-  nothing plays, `played` is false and `retryIn` gives the seconds until one would. In the app, holding Y over the canvas of a design file in a
-  live session opens a wheel of the five emotes at the pointer; an emote clicked there goes on
-  playing at the pointer while the button stays down.
-- Styles, variables, collections, modes and comments you create on the session's document take
-  ids from your own id space (`S:<n>`, `VariableID:<n>`, … with large numbers), so two people
-  creating them at once never overwrite each other's; outside a session ids look as before (`S:1`,
-  `VariableID:1`…).
-- On the session's document every command (or `batch`, or gesture) is one step of your own undo
-  history: `edit.undo` / `edit.redo` take back only your steps and leave what others changed since.
-  An edit the host refuses (someone deleted the layer) is rolled back and the reason is the
-  session's message. While the connection is reconnecting, editing goes on; the edits go out when
-  it is back (the same client, catching up with what it missed).
-- `collab.registerLinks {on?}` → `{on, registered}` makes the desktop app the opener of
-  `figcraft://` invite links, or stops (no `on`: switch). Only where the app registers them itself
-  (Windows, per user); elsewhere it reports the command unavailable. It also sets the
-  Preferences checkbox. Starting the app with an invite link (`figcraft "figcraft://join?…"`)
-  joins that session.
+where it is on disk (#1117).
 
 ### Plugins
 
@@ -3227,22 +2575,6 @@ layer data, so it is saved, undone and synced with the file.
 {"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"run_command","arguments":{"command":"widget.list","params":{}}}}
 {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"run_command","arguments":{"command":"widget.setText","params":{"id":12,"field":"label","value":"Votes"}}}}
 {"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"run_command","arguments":{"command":"widget.menu","params":{"id":12,"item":"big"}}}}
-```
-
-Plugins from a `figcraft-server`'s plugin directory ([`plugins.md`](plugins.md#plugin-directories)):
-`plugin.directory.list {server?, query?}` lists the latest version of each plugin with the
-permissions it asks for (`access`, `commands`), its size and SHA-256, and `installed` / `update`;
-`plugin.directory.install {id, version?, confirm: true, sha256?}` downloads it, checks the SHA-256 and
-installs it for the session (an agent must pass `confirm: true`, after showing its user the
-permissions: without it nothing is downloaded); `plugin.directory.updates {}` asks the directories the
-installed plugins came from for newer versions (`updates`, with `permissionsChanged` for those that
-ask for other permissions); `plugin.directory.publish {path | plugin, server}` and
-`plugin.directory.unpublish {id, version?, server}` need the server's key in `server`
-(`ws://host:port/?key=…`).
-
-```json
-{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"run_command","arguments":{"command":"plugin.directory.list","params":{"server":"ws://127.0.0.1:47900/"}}}}
-{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"run_command","arguments":{"command":"plugin.directory.install","params":{"id":"org.figcraft.examples.swatch-grid","confirm":true}}}}
 ```
 
 ### Developer Mode
@@ -3477,7 +2809,7 @@ ask for other permissions); `plugin.directory.publish {path | plugin, server}` a
   select (and pan, and comment), never move, resize, draw or edit text and vectors, and the menus
   and shortcuts refuse commands that edit the design (Developer Mode's own annotations, statuses, dev
   resources, measurements, code connections and comments still work); choosing a drawing tool in
-  the toolbar goes back to the design, and the layers panel only selects and expands. Commands sent over MCP or the control channel aren't affected.
+  the toolbar goes back to the design, and the layers panel only selects and expands. Commands sent over MCP aren't affected.
 - **Compare changes:** when a layer marked Ready for dev or Completed first changes (it turns "Changed"), the
   file keeps a copy of it and everything in it as it was just before that edit (saved in the
   `.figcraft` file only while there is a change; resolving the change, marking it again, another
@@ -3882,8 +3214,8 @@ A name a tool or command doesn't take (`run_command {args}` for `params`, a step
 ## Resources
 
 `resources/list` always advertises the document, commands and comments. It also lists Markdown
-documents from an open window or an existing headless session. Listing alone never starts a
-window or chooses a new headless session. List again after opening a file to see its documents.
+documents from an existing session. Listing alone never starts one. List again after opening a file
+to see its documents.
 
 | URI | Content |
 |---|---|
@@ -3904,7 +3236,6 @@ window or chooses a new headless session. List again after opening a file to see
 | `design_review` | `target`: selection, page or document (default "page") |
 | `prototype_flow` | `screens` (comma-separated), `transition` |
 | `fix_comments` | `page` (default "all"), `auto_resolve` (default "yes"), `author` (default "AI") |
-| `watch_comments` | `minutes` (default 5) |
 | `implement_design` | `destination`: where it goes in the code (default: ask if it isn't clear) |
 
 Each returns a step-by-step plan naming the exact tools and commands to use and how to verify.

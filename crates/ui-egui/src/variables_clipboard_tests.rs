@@ -8,7 +8,7 @@ use figcraft_engine::Session;
 use serde_json::json;
 
 use crate::layers_drag_tests::Ui;
-use crate::live_tests::{flat, text_center};
+use crate::test_view::{flat, text_center};
 
 /// A clipboard that keeps what was copied where the test can read it.
 struct Copied(Arc<Mutex<Vec<String>>>);

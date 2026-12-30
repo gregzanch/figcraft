@@ -4,11 +4,6 @@ use super::{
 };
 
 impl Presenter {
-    /// The last frame the renderer showed, which can precede the navigation destination.
-    pub fn shown_frame(&self) -> Option<NodeId> {
-        self.visible_frame
-    }
-
     /// Move to the adjacent top-level frame on this page, remembering the frame being left.
     pub fn step_frame(&mut self, forward: bool, now: f64) -> bool {
         let Some(doc) = &self.doc else { return false };

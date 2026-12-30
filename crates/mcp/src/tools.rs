@@ -1,12 +1,11 @@
 //! MCP tool definitions (names, descriptions, JSON Schemas) and their implementations on top of a
-//! [`Backend`]. Every tool reduces to control-channel methods, so headless and attached sessions
-//! behave the same.
+//! [`Backend`]. Every tool reduces to the few methods a backend answers.
 
 use base64::Engine as _;
 use figcraft_engine::params::normalize_paint;
 use serde_json::{Map, Value, json};
 
-use crate::backend::{Backend, CallFailure, decode_data, page_children};
+use crate::backend::{Backend, decode_data, page_children};
 
 /// The result of `tools/call`: MCP content blocks plus the `isError` flag.
 #[derive(Clone, Debug, PartialEq)]
@@ -151,7 +150,7 @@ const DOCUMENT_TOOLS: &[&str] = &[
 pub fn tool_definitions() -> Vec<Value> {
     let mut tools = tools();
     let document = id_schema(
-        "The open file to act on: its `id` (from run_command doc.list, or the `document` open_file and inspect_document return), its link as the user copies it from a tab (figcraft://file/{id}) or its path. Default: the file in front. Reads and edits keep the front tab; explicit file/tab switches and proto.present/proto.preview show the requested file. With an attached app, a screenshot of the window needs the file in front",
+        "The open file to act on: its `id` (from run_command doc.list, or the `document` open_file and inspect_document return), its link as the user copies it from a tab (figcraft://file/{id}) or its path. Default: the file in front. Reads and edits keep the front tab; explicit file/tab switches and proto.present/proto.preview show the requested file.",
     );
     for t in &mut tools {
         if t.get("name").and_then(Value::as_str).is_some_and(|n| DOCUMENT_TOOLS.contains(&n))
@@ -418,13 +417,12 @@ fn tools() -> Vec<Value> {
         tool(
             "screenshot",
             "Screenshot",
-            "Look at the design: renders the given layers (or the whole current page, with its background) to PNG and returns it as image content, plus its size and the scale used. The image is scaled down to fit `maxSize` pixels. With `window: true` (or a window id from `inspect_ui`'s `windows`) and an attached app, captures that app window including the UI instead.",
+            "Look at the design: renders the given layers (or the whole current page, with its background) to PNG and returns it as image content, plus its size and the scale used. The image is scaled down to fit `maxSize` pixels.",
             obj(
                 json!({
                     "ids": ids_schema("Layers to render (default: the whole current page)"),
                     "scale": num("Requested scale (default 1; reduced to fit maxSize)"),
                     "maxSize": int("Largest side in pixels (default 1600)"),
-                    "window": {"description": "Capture the app window: true for the one in front, or a window id (attached app only; headless renders the page)", "anyOf": [{"type": "boolean"}, {"type": "integer"}]},
                 }),
                 &[],
             ),
@@ -494,21 +492,15 @@ fn tools() -> Vec<Value> {
             obj(json!({"text": string("Text to type (\\n for a new line)"), "id": id_schema("Text layer to replace the contents of")}), &["text"]),
             false,
         ),
-        tool(
-            "inspect_ui",
-            "Inspect UI",
-            "UI state: current tool, view (zoom, centre), status, panels, timings and the app's windows (`windows`: id, title, files) when attached to the app; headless reports the session status.",
-            empty(),
-            true,
-        ),
+        tool("inspect_ui", "Inspect UI", "Current tool, view (zoom, centre) and the session's status.", empty(), true),
         tool(
             "wait_for_changes",
             "Wait for changes",
-            "Wait for new comment events in the attached FigCraft app. Returns pending events immediately; otherwise waits up to `timeoutMs` (default 20000, max 25000). Call it again with the returned `cursor` to keep watching. Headless returns immediately (no other writer). Events carry a sequence number, kind, document and a small payload (for comments, the thread id).",
+            "The comment events of this session after a cursor, without waiting (nothing else writes to it). Call it again with the returned `cursor` for the later ones. Events carry a sequence number, kind, document and a small payload (for comments, the thread id).",
             obj(
                 json!({
                     "after": int("Return events after this cursor (default 0)"),
-                    "timeoutMs": int("Longest wait in milliseconds (default 20000, max 25000)"),
+                    "timeoutMs": int("Accepted and not used: with no other writer there is nothing to wait for"),
                     "topics": {"type": "array", "items": {"type": "string", "enum": ["comments", "document", "all"]}, "description": "Event topics (default [\"comments\"]; document events are not emitted yet)"},
                     "limit": int("Most events to return (default 100, max 1000)")
                 }),
@@ -516,7 +508,13 @@ fn tools() -> Vec<Value> {
             ),
             true,
         ),
-        tool(craft_control::agents::FOLDERS_TOOL, "Agent folders", craft_control::agents::FOLDERS_TOOL_DESCRIPTION, empty(), true),
+        tool(
+            "agent_folders",
+            "Agent folders",
+            "Where files may be opened and saved. Put files to open in read_folder (or a folder below it) and find what is saved in write_folder; null means no folder is given for that. With `confined` false any path works.",
+            empty(),
+            true,
+        ),
     ]
 }
 
@@ -541,20 +539,6 @@ impl Backend for InDocument<'_> {
     fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
         let params = self.named(params);
         self.inner.call(method, params)
-    }
-
-    fn call_with_outcome(&mut self, method: &str, params: Value) -> Result<Value, CallFailure> {
-        let params = self.named(params);
-        self.inner.call_with_outcome(method, params)
-    }
-
-    fn call_within(&mut self, method: &str, params: Value, wait: std::time::Duration) -> Result<Value, String> {
-        let params = self.named(params);
-        self.inner.call_within(method, params, wait)
-    }
-
-    fn has_ui(&self) -> bool {
-        self.inner.has_ui()
     }
 
     fn describe(&self) -> String {
@@ -612,7 +596,7 @@ fn design_documents(b: &mut dyn Backend, a: &Map<String, Value>) -> Result<ToolR
     Ok(ToolResult::json(&out))
 }
 
-/// `file.exportAssets` into `dir`, made absolute here: an attached app runs in another folder.
+/// `file.exportAssets` into `dir`, made absolute.
 fn export_assets(b: &mut dyn Backend, a: &Map<String, Value>) -> Result<ToolResult, String> {
     let mut params = Map::new();
     for key in ["ids", "fallback"] {
@@ -632,7 +616,7 @@ fn export_assets(b: &mut dyn Backend, a: &Map<String, Value>) -> Result<ToolResu
     exec(b, "file.exportAssets", Value::Object(params)).map(|v| ToolResult::json(&v))
 }
 
-/// `inspect.compare` on a capture file, made absolute here: an attached app runs in another folder.
+/// `inspect.compare` on a capture file, made absolute.
 fn compare_design(b: &mut dyn Backend, a: &Map<String, Value>) -> Result<ToolResult, String> {
     let image = s_arg(a, "image")?.filter(|i| !i.trim().is_empty()).ok_or("`image` required: the capture of the built page")?;
     let path = std::path::absolute(image).map_err(|e| format!("image: {e}"))?;
@@ -654,8 +638,7 @@ fn component_mappings(b: &mut dyn Backend, a: &Map<String, Value>) -> Result<Too
     exec(b, "codeConnect.list", Value::Object(params)).map(|v| ToolResult::json(&v))
 }
 
-/// `codeConnect.import` or `.export` with a code repository's connect file, made absolute here: an
-/// attached app runs in another folder.
+/// `codeConnect.import` or `.export` with a code repository's connect file, made absolute.
 fn sync_mappings(b: &mut dyn Backend, a: &Map<String, Value>) -> Result<ToolResult, String> {
     let command = match s_arg(a, "direction")? {
         Some("import") => "codeConnect.import",
@@ -1429,15 +1412,6 @@ fn export_video(b: &mut dyn Backend, a: &Map<String, Value>, ids: Option<Vec<u64
 }
 
 fn screenshot(b: &mut dyn Backend, a: &Map<String, Value>) -> Result<ToolResult, String> {
-    let id = a.get("window").and_then(Value::as_u64);
-    if (id.is_some() || matches!(a.get("window"), Some(Value::Bool(true)))) && b.has_ui() {
-        let bytes = match id {
-            Some(id) => b.window_png(id)?,
-            None => b.screenshot_png()?,
-        };
-        let (w, h) = png_info(&bytes);
-        return Ok(ToolResult::image(&bytes, "image/png", &json!({"source": "window", "width": w, "height": h})));
-    }
     let max = n_arg(a, "maxSize")?.unwrap_or(1600.0).clamp(16.0, 8192.0);
     let req = n_arg(a, "scale")?.unwrap_or(1.0);
     if req <= 0.0 {
@@ -1491,52 +1465,7 @@ fn save_file(b: &mut dyn Backend, a: &Map<String, Value>) -> Result<ToolResult, 
         Some(p) => json!({"path": p}),
         None => json!({}),
     };
-    // This save's own id, so its outcome can be asked for when the reply comes too late (#3926).
-    let ticket = craft_automation::security::generate_nonce().ok();
-    match b.call_with_outcome("engine.execute", json!({"command": "file.save", "params": params, "ticket": ticket})) {
-        Ok(v) => Ok(ToolResult::json(&v)),
-        Err(CallFailure::OutcomeUnknown(error)) => match ticket {
-            Some(ticket) => finished_save(b, &ticket, error, SAVE_POLL, SAVE_WAIT).map(|v| ToolResult::json(&v)),
-            None => Err(error),
-        },
-        Err(CallFailure::Failed(error)) => Err(error),
-    }
-}
-
-/// How often `save_file` asks whether a save whose reply came too late has finished, and for how
-/// long at most.
-const SAVE_POLL: std::time::Duration = std::time::Duration::from_secs(1);
-const SAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
-
-/// How the save that carried `ticket` ended, waited for up to `wait`; `error` (what the save itself
-/// answered) when it never started on the app's worker or the app can't say.
-fn finished_save(b: &mut dyn Backend, ticket: &str, error: String, poll: std::time::Duration, wait: std::time::Duration) -> Result<Value, String> {
-    let until = std::time::Instant::now() + wait;
-    loop {
-        let left = until.saturating_duration_since(std::time::Instant::now());
-        if left.is_zero() {
-            return Err(format!(
-                "{error}. After {} s more the app is still writing the file or can't say how the save ended: check the file before saving again",
-                wait.as_secs()
-            ));
-        }
-        match b.call_within("save.status", json!({"ticket": ticket}), left) {
-            Ok(status) if status["state"] == "saving" => {}
-            Ok(status) if status["state"] == "done" => {
-                return match status["ok"].as_bool() {
-                    Some(true) => Ok(status["result"].clone()),
-                    _ => Err(status["error"].as_str().unwrap_or(&error).to_string()),
-                };
-            }
-            // Never started on the worker (it expired in the queue, or failed first), or an app
-            // without `save.status`: the save's own answer stands.
-            Ok(_) => return Err(error),
-            Err(e) if e.starts_with("unknown method") => return Err(error),
-            // The app can't answer just now (a lost connection, a full queue): asked again.
-            Err(_) => {}
-        }
-        std::thread::sleep(poll.min(until.saturating_duration_since(std::time::Instant::now())));
-    }
+    exec(b, "file.save", params).map(|v| ToolResult::json(&v))
 }
 
 fn mods(a: &Map<String, Value>, out: &mut Map<String, Value>, keys: &[&str]) -> Result<(), String> {
@@ -1606,7 +1535,3 @@ fn type_text(b: &mut dyn Backend, a: &Map<String, Value>) -> Result<ToolResult, 
         None => b.call("ui.type", json!({"text": text})).map(|v| ToolResult::json(&v)),
     }
 }
-
-#[cfg(test)]
-#[path = "tools_tests.rs"]
-mod tests;

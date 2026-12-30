@@ -110,11 +110,6 @@ impl Renames {
         }
     }
 
-    /// These renames (old id → new id) of styles, variables and collections.
-    pub(crate) fn from_maps(styles: BTreeMap<String, String>, variables: BTreeMap<String, String>, collections: BTreeMap<String, String>) -> Renames {
-        Renames { styles, variables, collections }
-    }
-
     pub(super) fn is_empty(&self) -> bool {
         self.styles.is_empty() && self.variables.is_empty() && self.collections.is_empty()
     }

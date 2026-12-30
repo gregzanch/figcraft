@@ -622,23 +622,6 @@ fn history_arrow(p: &P, undo: bool) {
     p.head((at(2.3), 5.55), if undo { PI } else { 0.0 }, 4.35);
 }
 
-fn sharing_status(p: &P, icon: Icon) {
-    p.dot(8.0, 8.0, 1.4);
-    if icon == Icon::LivePrivate {
-        p.circle(8.0, 8.0, 5.35);
-    } else {
-        let muted = icon == Icon::LiveDisconnected;
-        for r in [3.65, 6.35] {
-            let start = if muted { -FRAC_PI_4 + 2.0 / r } else { -FRAC_PI_4 };
-            p.arc(8.0, 8.0, r, start, FRAC_PI_4);
-            p.arc(8.0, 8.0, r, PI + start, PI + FRAC_PI_4);
-        }
-        if muted {
-            p.line(2.8, 13.2, 13.2, 2.8);
-        }
-    }
-}
-
 fn shape_builder(p: &P, merge: bool) {
     let (d, r) = (2.15_f32, 4.1_f32);
     let a = (d / r).acos();
@@ -737,19 +720,6 @@ fn list_view(p: &P) {
 fn draw(p: &P, icon: Icon) {
     use Icon::*;
     match icon {
-        Agent => {
-            // The sides open sooner so the stroke does not pool at the four tips.
-            let angle = 2.0f32.atan2(8.0);
-            let radius = 8.0f32.hypot(2.0) - 0.2;
-            let mut spark = Vec::new();
-            for i in 0..4 {
-                let (s, c) = (i as f32 * FRAC_PI_2).sin_cos();
-                let tip = arc_pts(0.0, -6.0, 0.2, PI + angle, TAU - angle);
-                let side = arc_pts(8.0, -8.0, radius, PI - angle, FRAC_PI_2 + angle);
-                spark.extend(tip.skip(1).chain(side.skip(1)).map(|(x, y)| (8.0 + x * c - y * s, 8.0 + x * s + y * c)));
-            }
-            p.path(&spark, true);
-        }
         IconLibrary => {
             // A stack of icon tiles with a heart on the front one.
             let mut back = vec![(4.75, 1.8)];
@@ -1362,13 +1332,6 @@ fn draw(p: &P, icon: Icon) {
             p.line(2.65, 8.0, 13.35, 8.0);
         }
         PaddingH | PaddingV | PaddingTop | PaddingRight | PaddingBottom | PaddingLeft => padding(p, icon),
-        Online => {
-            p.circle(8.0, 8.0, 5.9);
-            p.line(2.1, 8.0, 13.9, 8.0);
-            let meridian: Vec<_> = arc_pts(8.0, 8.0, 5.9, 0.0, TAU).map(|(x, y)| (8.0 + (x - 8.0) * 0.425, y)).collect();
-            p.path(&meridian, true);
-        }
-        LiveShared | LiveDisconnected | LivePrivate => sharing_status(p, icon),
         Clock => {
             p.circle(8.0, 8.0, 5.85);
             p.poly(&[(8.0, 4.5), (8.0, 8.0), (10.55, 9.65)], false);

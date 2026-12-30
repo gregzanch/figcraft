@@ -240,9 +240,7 @@ fn a_file_with_a_loop_opens_with_it_broken_and_a_note() {
 fn a_loop_merged_in_stops_expanding_and_the_document_stays_editable() {
     let (doc, card, badge) = looped();
     let mut s = Session::new();
-    let uid = s.ds().unwrap().uid;
-    s.apply_remote(uid, Arc::new(doc));
-    assert!(s.message.as_deref().is_some_and(|m| m.contains("contain each other")), "{:?}", s.message);
+    s.ds_mut().unwrap().doc = Arc::new(doc);
     let sizes = edit_mains(&mut s, card, badge, 12);
     // A couple of rebuilds settle the copies; after that nothing grows.
     assert!(sizes.windows(2).skip(2).all(|w| w[0] == w[1]), "{sizes:?}");

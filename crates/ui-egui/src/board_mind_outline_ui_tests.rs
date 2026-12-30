@@ -9,9 +9,9 @@ use serde_json::json;
 use crate::board_ui_tests::{board, click, mind_map, select};
 use crate::layers_drag_tests::Ui;
 use crate::list_drag::grip_id;
-use crate::live_tests::{flat, has_text, text_center};
 use crate::mind_outline::field_id;
 use crate::shortcuts_tests::press;
+use crate::test_view::{flat, has_text, text_center};
 
 /// A board with a mind map, its first child selected and the side panel open.
 fn open() -> (Ui, NodeId, [NodeId; 3]) {

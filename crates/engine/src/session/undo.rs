@@ -1,10 +1,7 @@
 use super::{
     Arc, BatchScope, BatchStep, DocState, Document, EngineError, HistoryEntry, Interaction, NodeId, PREVIEW_READ_ONLY, Result, Session, UiRequest,
-    Value, cmd, components, figcraft_collab, json, normalize, textpreview,
+    Value, cmd, components, json, normalize, textpreview,
 };
-
-/// Why undo and redo of a live session's file are refused inside a batch.
-const LIVE_HISTORY_IN_GROUP: &str = "in a live session, undo and redo reach collaborators at once: run them on their own, not in a batch";
 
 struct GroupDocCheckpoint {
     uid: u64,
@@ -46,15 +43,12 @@ struct GroupCheckpoint {
     return_point: Option<cmd::component::ReturnPoint>,
     /// Tab groups go back with the tab order.
     tab_groups: crate::tab_groups::TabGroups,
-    /// And the groups online files still reconnecting go in (an ungroup clears theirs).
-    pending_groups: Vec<(u64, Option<crate::tab_groups::TabGroup>)>,
 }
 
 impl Session {
-    /// How many undo and redo steps the active document has (the user's own in a live session).
+    /// How many undo and redo steps the active document has.
     pub fn undo_depth(&self) -> (usize, usize) {
         match self.ds() {
-            Ok(ds) if self.live_doc(ds.uid) => self.live().client().map_or((0, 0), figcraft_collab::Client::history_len),
             Ok(ds) => (ds.history.undo.len(), ds.history.redo.len()),
             Err(_) => (0, 0),
         }
@@ -63,9 +57,6 @@ impl Session {
     /// The labels of the active document's last `n` undo steps, the next one first.
     pub fn undo_labels(&self, n: usize) -> Vec<String> {
         match self.ds() {
-            Ok(ds) if self.live_doc(ds.uid) => {
-                self.live().client().map(|c| c.undo_labels().rev().take(n).map(str::to_string).collect()).unwrap_or_default()
-            }
             Ok(ds) => ds.history.undo.iter().rev().take(n).map(|h| h.label.clone()).collect(),
             Err(_) => Vec::new(),
         }
@@ -76,9 +67,6 @@ impl Session {
         // A waiting click's edit (vector edit mode) is kept, not joined.
         self.settle_click()?;
         textpreview::end(self);
-        if let Some(why) = self.active_read_only() {
-            return Err(EngineError::Disabled(label.to_string(), why.into()));
-        }
         let ds = self.ds()?;
         if ds.preview.is_some() {
             return Err(EngineError::Disabled(label.to_string(), PREVIEW_READ_ONLY.into()));
@@ -121,8 +109,7 @@ impl Session {
 
     /// End editing session `it` of document `uid` as ending the edit does ([`crate::textedit::end`]: one
     /// undo step, and a new text left empty goes, giving back a path it took the place of) on `at`,
-    /// the file as the typing left it, with `page` shown; it is recorded (and in a live session
-    /// synced) so, and what came after is recorded after, as a step of its own. The file shown gets
+    /// the file as the typing left it, with `page` shown; it is recorded so, and what came after is recorded after, as a step of its own. The file shown gets
     /// what ending changed too. A text the edits after `at` filled (an agent's batch set it) is
     /// not taken away for being empty at `at`, nor its path given back; with `ended_after` (the
     /// edits after `at` ended the edit themselves), the path stays as they left it, deleted too.
@@ -440,30 +427,13 @@ impl Session {
         if self.ds().is_ok_and(|d| d.preview.is_none()) && if back { self.pen_undo()? } else { self.pen_redo()? } {
             return Ok(true);
         }
-        let live = self.ds().is_ok_and(|d| self.live_doc(d.uid));
         let id = if back { "edit.undo" } else { "edit.redo" };
-        // A live session's undo goes out to collaborators at once, which a failed group can't take back.
-        if live && self.group_depth > 0 {
-            return Err(EngineError::Disabled(id.into(), LIVE_HISTORY_IN_GROUP.into()));
-        }
         let ds = self.ds_mut()?;
         if ds.preview.is_some() {
             return Err(EngineError::Disabled(id.into(), PREVIEW_READ_ONLY.into()));
         }
-        if let Some(it) = ds.interaction.take()
-            && live
-        {
-            // The gesture in progress is dropped (it was never synced).
-            ds.doc = it.doc;
-        }
+        ds.interaction = None;
         ds.text_edit = None;
-        if live {
-            let changed = self.live_travel_page(back, page_only);
-            if changed && let Some(ve) = &mut self.ds_mut()?.vector_edit {
-                ve.box_angle = 0.0;
-            }
-            return Ok(changed);
-        }
         let stack = if back { &ds.history.undo } else { &ds.history.redo };
         let at = if page_only {
             match pick_local(stack, ds.page, &ds.doc) {
@@ -531,11 +501,7 @@ impl Session {
     /// goes first.
     pub fn page_history_refusal(&self, redo: bool) -> Option<(NodeId, bool)> {
         let ds = self.ds().ok()?;
-        let pick = if self.live_doc(ds.uid) {
-            self.live_pick(!redo)?
-        } else {
-            pick_local(if redo { &ds.history.redo } else { &ds.history.undo }, ds.page, &ds.doc)
-        };
+        let pick = pick_local(if redo { &ds.history.redo } else { &ds.history.undo }, ds.page, &ds.doc);
         match pick {
             PagePick::Elsewhere(p) => Some((p, false)),
             PagePick::After(p) => Some((p, true)),
@@ -578,7 +544,6 @@ impl Session {
                         scope.push_reporting(v.clone(), reported);
                         json!({"step": i, "command": step.command, "ok": true, "result": v})
                     }
-                    Err(EngineError::Waiting) => return Err(EngineError::Waiting),
                     Err(e) => {
                         scope.push_failed();
                         json!({"step": i, "command": step.command, "ok": false, "error": e.to_string()})
@@ -662,10 +627,6 @@ impl Session {
         };
         self.group_depth -= 1;
         let at_root = self.group_depth == 0;
-        for ds in &before.docs {
-            self.live_hold(ds.uid, false);
-        }
-
         if result.is_err() {
             self.restore_group_checkpoint(before, label.is_none());
         } else {
@@ -795,7 +756,6 @@ impl Session {
             closed_tabs: self.closed_tabs.clone(),
             return_point: self.return_point.clone(),
             tab_groups: self.tab_groups.clone(),
-            pending_groups: self.restore.pending_groups(),
         };
         // The steps inside are dropped again below, so they mustn't push the oldest ones out.
         for ds in &mut self.docs {
@@ -803,9 +763,6 @@ impl Session {
             if own_step {
                 ds.history.group_step = None;
             }
-        }
-        for ds in &before.docs {
-            self.live_hold(ds.uid, true);
         }
         self.group_depth += 1;
         before
@@ -845,13 +802,12 @@ impl Session {
         self.active = before.active;
         self.journal.truncate(before.journal_len);
         self.pending_events.truncate(before.pending_events);
-        // UI requests are deferred group effects, just like collaboration events.
+        // UI requests are deferred group effects, just like events.
         self.ui_requests.truncate(before.ui_requests);
         self.document_selection_revision = before.document_selection_revision;
         self.closed_tabs = before.closed_tabs;
         self.return_point = before.return_point;
         self.tab_groups = before.tab_groups;
-        self.restore.put_back_groups(before.pending_groups);
         if restore_last_command {
             self.last_command = before.last_command;
         }

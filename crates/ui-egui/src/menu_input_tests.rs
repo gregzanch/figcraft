@@ -15,17 +15,15 @@ use crate::menus;
 fn preference_actions_open_preferences_without_changing_values() {
     let mut ui = Ui::new(Session::new());
     ui.app.session.prefs.language = "en".into();
-    ui.app.session.prefs.publish_server = "wss://example.test/".into();
     ui.app.session.prefs.accent = "#0D99FF".into();
     ui.app.session.prefs.tool_foreground = "#123456".into();
     let before = ui.app.session.prefs.clone();
-    for id in ["pref.language", "pref.userName", "pref.publishServer", "pref.nudge", "pref.accentColor", "pref.toolForeground"] {
+    for id in ["pref.language", "pref.userName", "pref.nudge", "pref.accentColor", "pref.toolForeground"] {
         ui.app.ui.preferences = false;
         menus::invoke(&mut ui.app, id);
         assert!(ui.app.ui.preferences, "{id} did not open Preferences");
         assert!(ui.app.ui.last_error.is_none(), "{id} showed an error");
         assert_eq!(ui.app.session.prefs.language, before.language);
-        assert_eq!(ui.app.session.prefs.publish_server, before.publish_server);
         assert_eq!(ui.app.session.prefs.nudge_small, before.nudge_small);
         assert_eq!(ui.app.session.prefs.nudge_big, before.nudge_big);
         assert_eq!(ui.app.session.prefs.accent, before.accent);
@@ -176,26 +174,6 @@ fn control_bounds(ui: &mut Ui, role: Role, label: &str) -> egui::accesskit::Rect
 fn open_simplify_at(ui: &mut Ui, at: f64) {
     menus::invoke(&mut ui.app, "vector.simplify");
     ui.app.ui.menu_input = Some(MenuInput::Simplify { amount: at, preview: at });
-}
-
-#[test]
-fn simplify_closes_its_preview_and_refuses_to_reopen_on_a_view_link() {
-    let (mut h, _) = crate::live_tests::Harness::new();
-    let id = wavy_vector(&mut h.app.session);
-    let before = points(&h.app.session, id);
-    menus::invoke(&mut h.app, "vector.simplify");
-    assert!(document_points(&h.app.render_preview().unwrap(), id) < before);
-
-    crate::live_server_tests::joined(&mut h, figcraft_engine::live::Access::View);
-    h.app.session.execute("select.set", &json!({"ids": [id]})).unwrap();
-    assert!(h.app.render_preview().is_none());
-    assert!(h.app.ui.menu_input.is_none());
-    assert_eq!(points(&h.app.session, id), before);
-
-    h.app.ui.toast = None;
-    menus::invoke(&mut h.app, "vector.simplify");
-    assert!(h.app.ui.menu_input.is_none());
-    assert_eq!(crate::online_tests::toast(&h), crate::i18n::engine_reason(h.app.session.active_read_only().unwrap()));
 }
 
 #[test]

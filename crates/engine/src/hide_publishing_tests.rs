@@ -128,13 +128,13 @@ fn publishing_leaves_hidden_components_out_and_brings_them_back() {
 
 #[test]
 fn it_is_synced_like_any_edit() {
-    // What a live session sends is the change between two documents: the rename is one.
+    // What a branch merge carries is the change between two documents: the rename is one.
     let mut s = Session::new();
     let a = component(&mut s, "Button", 0.0);
-    let mut replica = figcraft_collab::Replica::new(s.doc().unwrap().clone());
+    let mut replica = figcraft_merge::Replica::new(s.doc().unwrap().clone());
     ex(&mut s, CMD, json!({"ids": [a]}));
-    let d = figcraft_collab::diff(&replica, s.doc().unwrap()).unwrap();
+    let d = figcraft_merge::diff(&replica, s.doc().unwrap()).unwrap();
     assert!(!d.changes.is_empty(), "the change is one a session sends");
-    replica.apply(&d.changes, figcraft_collab::Mode::Strict).unwrap();
+    replica.apply(&d.changes, figcraft_merge::Mode::Strict).unwrap();
     assert_eq!(replica.document().node(a).unwrap().name, ".Button");
 }

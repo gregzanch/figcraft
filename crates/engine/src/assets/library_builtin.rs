@@ -1,6 +1,6 @@
 //! Built-in libraries: published libraries that ship inside the app, so every file lists them (in
 //! `library.list` and the Assets panel) without enabling anything. Their path is a `builtin:` name
-//! in place of a library file's path or a server link, and they are enabled in a file the first
+//! in place of a library file's path, and they are enabled in a file the first
 //! time something of theirs is copied in, so updates and removal work as for any library. They are read
 //! from the app, never from a file: nobody edits them in place.
 
@@ -23,6 +23,15 @@ struct Shipped {
 const SHIPPED: [Shipped; 1] =
     [Shipped { path: "builtin:ui-kit", id: "figcraft-ui-kit", file: include_bytes!("../../../../assets/libraries/ui-kit.figcraft") }];
 
+/// The published library in the `.figcraft` file `bytes`.
+fn read_archive(bytes: &[u8]) -> Result<PublishedLibrary, String> {
+    match figcraft_format::read_library(std::io::Cursor::new(bytes)) {
+        Ok(Some(lib)) => Ok(crate::library::settled(lib)),
+        Ok(None) => Err("the file holds no library".into()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// A built-in library's link (as enabled in a file) and what reading it gave.
 type Loaded = (LibraryLink, Result<Arc<PublishedLibrary>, String>);
 
@@ -32,7 +41,7 @@ fn loaded() -> &'static [Loaded] {
         SHIPPED
             .iter()
             .map(|b| {
-                let lib = crate::library_server::read_archive(b.file).map(|mut lib| {
+                let lib = read_archive(b.file).map(|mut lib| {
                     lib.manifest.id = b.id.to_string();
                     Arc::new(lib)
                 });

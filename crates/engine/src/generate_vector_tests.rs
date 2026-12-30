@@ -1,12 +1,10 @@
-//! Generate a vector from a description (`vector.generate`): without a model the command says one
-//! is needed; with one the window is asked, with where the drawing goes; the drawing comes back as
-//! editable vector layers with their strokes, in one undo step.
+//! Place a vector drawn as SVG (`vector.generate`): it comes in as editable vector layers with their
+//! strokes, named after its description, where it was asked for, in one undo step.
 
 use figcraft_doc::*;
-use serde_json::{Value, json};
+use serde_json::json;
 
-use crate::agent::AgentModel;
-use crate::cmd::edit::generate_vector::{import_problem, svg_markup};
+use crate::cmd::edit::generate_vector::svg_markup;
 use crate::components::tests::{ex, idv};
 use crate::{EngineError, Session};
 
@@ -38,106 +36,59 @@ fn points(s: &Session, id: NodeId) -> Vec<(f64, f64)> {
     }
 }
 
-fn request(s: &Session) -> Option<Value> {
-    s.ui_requests.iter().rev().find(|r| r.kind == "agent.generateVector").map(|r| r.data.clone())
-}
-
 #[test]
-fn without_a_model_the_command_says_one_is_needed() {
+fn a_description_and_a_drawing_are_needed() {
     let mut s = Session::new();
     let depth = s.undo_depth().0;
-    let err = s.execute("vector.generate", &json!({"prompt": "a settings gear"})).unwrap_err();
-    assert!(matches!(&err, EngineError::Disabled(_, why) if why.contains("no AI model")), "{err}");
-    // Asked from the Actions palette with no description, the missing model is still what is said.
-    let err = s.execute("vector.generate", &json!({})).unwrap_err();
-    assert!(matches!(&err, EngineError::Disabled(_, why) if why.contains("no AI model")), "{err}");
-
-    s.agent_model = AgentModel::ToolsOnly;
-    let err = s.execute("vector.generate", &json!({"prompt": "a settings gear"})).unwrap_err();
-    assert!(matches!(&err, EngineError::Disabled(_, why) if why.contains("command-line agent")), "{err}");
-
-    s.agent_model = AgentModel::Ready;
-    s.vector_generating = true;
-    let err = s.execute("vector.generate", &json!({"prompt": "a settings gear"})).unwrap_err();
-    assert!(matches!(&err, EngineError::Disabled(_, why) if why.contains("already being generated")), "{err}");
-
-    assert!(request(&s).is_none());
+    for p in [
+        json!({}),
+        json!({"prompt": "a settings gear"}),
+        json!({"prompt": "  ", "svg": GEAR}),
+        json!({"svg": GEAR}),
+        json!({"prompt": "gear", "svg": 5}),
+    ] {
+        assert!(matches!(s.execute("vector.generate", &p), Err(EngineError::BadParams { .. })), "{p}");
+    }
+    assert!(s.ui_requests.is_empty(), "the window is asked for nothing");
     assert_eq!(s.undo_depth().0, depth);
 }
 
 #[test]
-fn the_window_is_asked_with_the_place_the_drawing_goes() {
+fn it_goes_to_the_frame_named_or_selected_else_the_middle_of_the_view() {
     let mut s = Session::new();
-    s.agent_model = AgentModel::Ready;
-    assert!(s.execute("vector.generate", &json!({"prompt": "  "})).is_err(), "an empty description is refused");
-
-    // Nothing selected: the middle of the view, on the page.
     let page = s.page().unwrap();
-    ex(&mut s, "vector.generate", json!({"prompt": "a settings gear", "size": 48}));
-    let r = request(&s).unwrap();
+    let middle = |s: &Session, id: NodeId| {
+        let n = node(s, id);
+        (n.transform.as_coeffs()[4] + n.width / 2.0, n.transform.as_coeffs()[5] + n.height / 2.0)
+    };
+    // Nothing selected: the middle of the view, on the page.
     let view = s.ds().unwrap().view.clone();
-    assert_eq!((r["x"].as_f64(), r["y"].as_f64()), (Some(view.cx), Some(view.cy)));
-    assert_eq!((r["parent"].as_u64(), r["page"].as_u64()), (Some(page.0), Some(page.0)));
-    assert_eq!(r["prompt"], "a settings gear");
-
-    // A frame selected: its middle, inside it.
-    let frame = s.doc_mut().unwrap().create(page, NodeKind::Frame, "Frame 1", 500.0, 500.0, 200.0, 100.0).unwrap();
-    s.set_selection(vec![frame]);
-    ex(&mut s, "vector.generate", json!({"prompt": "a settings gear"}));
-    let r = request(&s).unwrap();
-    assert_eq!((r["parent"].as_u64(), r["page"].as_u64()), (Some(frame.0), Some(page.0)));
-    assert_eq!((r["x"].as_f64(), r["y"].as_f64()), (Some(100.0), Some(50.0)));
-
-    // A selected rectangle isn't a place for it: the view.
+    let id = idv(&ex(&mut s, "vector.generate", json!({"prompt": "gear", "svg": GEAR})));
+    assert_eq!(node(&s, id).parent, Some(page));
+    let (x, y) = middle(&s, id);
+    assert!((x - view.cx).abs() <= 1.0 && (y - view.cy).abs() <= 1.0, "{x}, {y}");
+    // A selected rectangle isn't a place for it: the page.
     let rect = s.doc_mut().unwrap().create(page, NodeKind::Rectangle, "Rectangle 1", 0.0, 0.0, 10.0, 10.0).unwrap();
     s.set_selection(vec![rect]);
-    ex(&mut s, "vector.generate", json!({"prompt": "a settings gear"}));
-    assert_eq!(request(&s).unwrap()["parent"].as_u64(), Some(page.0));
-}
-
-/// The window's answer: the request's place with the drawing, as `generate_vector::import_params`
-/// sends it when that place still exists.
-fn answer(r: &Value) -> Value {
-    json!({"prompt": r["prompt"], "svg": GEAR, "size": r["size"], "parent": r["parent"], "x": r["x"], "y": r["y"]})
-}
-
-#[test]
-fn the_drawing_goes_where_it_was_asked_for_whatever_is_selected_or_shown_meanwhile() {
-    let mut s = Session::new();
-    s.agent_model = AgentModel::Ready;
-    let page = s.page().unwrap();
-    let frame = s.doc_mut().unwrap().create(page, NodeKind::Frame, "Frame 1", 500.0, 500.0, 200.0, 100.0).unwrap();
-
-    // Asked on the page; a frame is selected before the answer: it stays on the page.
-    ex(&mut s, "vector.generate", json!({"prompt": "gear"}));
-    let on_page = request(&s).unwrap();
-    s.set_selection(vec![frame]);
-    let id = idv(&ex(&mut s, "vector.generate", answer(&on_page)));
+    let id = idv(&ex(&mut s, "vector.generate", json!({"prompt": "gear", "svg": GEAR})));
     assert_eq!(node(&s, id).parent, Some(page));
-
-    // Asked in the frame; another page is shown before the answer: it goes in the frame, and what
-    // is selected on the page shown stays selected.
-    s.set_selection(vec![frame]);
-    ex(&mut s, "vector.generate", json!({"prompt": "gear"}));
-    let in_frame = request(&s).unwrap();
+    // A frame named on another page: it goes there, and what is selected on the page shown stays.
+    let frame = s.doc_mut().unwrap().create(page, NodeKind::Frame, "Frame 1", 500.0, 500.0, 200.0, 100.0).unwrap();
     ex(&mut s, "page.add", json!({}));
     let other = s.page().unwrap();
-    assert_ne!(other, page);
     let rect = s.doc_mut().unwrap().create(other, NodeKind::Rectangle, "Rectangle 1", 0.0, 0.0, 10.0, 10.0).unwrap();
     s.set_selection(vec![rect]);
-    let v = ex(&mut s, "vector.generate", answer(&in_frame));
+    let v = ex(&mut s, "vector.generate", json!({"prompt": "gear", "svg": GEAR, "parent": frame}));
     let id = idv(&v);
-    assert_eq!(node(&s, id).parent, Some(frame));
-    assert_eq!(v["page"].as_u64(), Some(page.0));
-    assert_eq!(s.page().unwrap(), other);
-    assert_eq!(s.selection(), vec![rect]);
+    assert_eq!((node(&s, id).parent, v["page"].as_u64()), (Some(frame), Some(page.0)));
+    assert_eq!(middle(&s, id), (100.0, 50.0));
+    assert_eq!((s.page().unwrap(), s.selection()), (other, vec![rect]));
 }
 
 #[test]
 fn a_stroked_gear_comes_in_as_editable_vectors_with_its_strokes_in_one_undo_step() {
     let mut s = Session::new();
     let depth = s.undo_depth().0;
-    // No model is needed when the drawing is given.
     let v = ex(&mut s, "vector.generate", json!({"prompt": "a settings gear", "svg": format!("```svg\n{GEAR}\n```"), "size": 48}));
     let id = idv(&v);
     assert_eq!(s.undo_depth().0, depth + 1, "one undo step");
@@ -264,22 +215,11 @@ fn a_drawing_for_a_page_not_shown_goes_to_the_middle_of_that_pages_own_view() {
         let v = &mut s.ds_mut().unwrap().view;
         (v.cx, v.cy) = (-500.0, -300.0);
     }
-    // As the window sends it when the frame it was asked for is gone: that frame's page, no point.
     let id = idv(&ex(&mut s, "vector.generate", json!({"prompt": "gear", "svg": GEAR, "parent": first.0})));
     let n = node(&s, id);
     assert_eq!(n.parent, Some(first));
     let (x, y) = (n.transform.as_coeffs()[4] + n.width / 2.0, n.transform.as_coeffs()[5] + n.height / 2.0);
     assert!((x - 1000.0).abs() <= 1.0 && (y - 800.0).abs() <= 1.0, "in the middle of the first page's view: {x}, {y}");
-}
-
-#[test]
-fn the_importer_says_what_is_wrong_with_cut_off_markup_without_placing_it() {
-    let s = Session::new();
-    let count = node(&s, s.page().unwrap()).children.len();
-    let cut = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M1";
-    assert!(import_problem(cut).is_some_and(|why| why.contains("can't be imported")));
-    assert_eq!(import_problem(GEAR), None);
-    assert_eq!(node(&s, s.page().unwrap()).children.len(), count);
 }
 
 #[test]

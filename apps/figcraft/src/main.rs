@@ -1,22 +1,15 @@
 //! FigCraft desktop app.
 //!
-//! Usage: `figcraft [--control <port>] [--fresh] [files…] [figcraft://join?…]` (an invite link
-//! joins that live session; the app registers itself as the opener of such links:
-//! `collab.registerLinks`). The windows and tabs from last time open again (unless Preferences ▸
-//! Start on the Home screen; `--fresh`, or Shift held as the app starts, starts without them
-//! once), and files and links given here open in front of them.
-//!
-//! `--control <port>` (or `FIGCRAFT_CONTROL_PORT`) starts a localhost JSON-lines control server:
-//! `{"id":1,"method":"engine.execute","params":{"command":"shape.rectangle","params":{"x":0,"y":0,"width":100,"height":100}}}`
-//! → `{"id":1,"ok":true,"result":{…}}`. Methods: `figcraft_ui_egui::control`.
+//! Usage: `figcraft [--fresh] [files…]`. The windows and tabs from last time open again (unless
+//! Preferences ▸ Start on the Home screen; `--fresh`, or Shift held as the app starts, starts
+//! without them once), and files given here open in front of them. The app makes no network
+//! connection and listens on none (docs/offline.md).
 //!
 //! `--automation-read-root <dir>` / `--automation-write-root <dir>` (each repeatable) confine the
-//! files the window and the control channel read and write (`figcraft_engine::file_access`); the
+//! files the window reads and writes (`figcraft_engine::file_access`); the
 //! app's own folders (settings, recovery copies, installed plugins) and opening the files given on
 //! the command line are not. A root that isn't an existing folder stops the app at startup, and so
 //! does any flag the app doesn't know (a mistyped root flag must not start the app unconfined).
-//! Confined, the app reaches no network, except that `--automation-allow-server <url>`
-//! (repeatable) lets live sessions join, publish to and share on a server within that address.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
@@ -25,7 +18,6 @@
 #[cfg(all(target_os = "windows", target_env = "gnu", not(windows_slim_errors)))]
 compile_error!("Windows GNU builds must set windows_slim_errors to keep UI Automation responsive");
 
-mod agents;
 #[cfg(target_os = "macos")]
 mod apple_events;
 mod args;
@@ -33,12 +25,10 @@ mod args;
 #[cfg(test)]
 mod build_channel;
 mod build_flavor;
-mod control_server;
 mod cursor_theme;
 mod file_watch;
 mod gamepad;
 mod graphics;
-mod kept_ports;
 mod launch_profile;
 mod nightly_session;
 mod process_identity;
@@ -63,8 +53,6 @@ mod graphics_tests;
 #[cfg(test)]
 mod projects_store_tests;
 #[cfg(test)]
-mod recovery_online_tests;
-#[cfg(test)]
 mod recovery_tests;
 #[cfg(test)]
 mod restore_tests;
@@ -80,15 +68,12 @@ mod startup_tests;
 use std::sync::{Arc, Mutex};
 
 use figcraft_engine::Session;
+use figcraft_ui_egui::FigApp;
 use figcraft_ui_egui::windows::with_app;
-use figcraft_ui_egui::{ControlRequest, FigApp};
 use serde_json::json;
 
 /// The app state lives in [`figcraft_ui_egui::windows`] (other windows draw it too).
 struct App {
-    queue: Arc<Mutex<Vec<ControlRequest>>>,
-    /// The control server `--control PORT` started, stopped when the app closes.
-    control: Option<control_server::Running>,
     ctx_slot: Arc<Mutex<Option<egui::Context>>>,
     /// The window title last sent: a viewport command asks for another frame, so it's only sent
     /// when the title changes (sending it every frame kept an idle window redrawing).
@@ -142,8 +127,8 @@ fn monitors(frame: &eframe::Frame, pixels_per_point: f32) -> (Vec<[f32; 4]>, Vec
 }
 
 impl eframe::App for App {
-    /// Native eframe logic callback: store the first context, drain control requests, run
-    /// guarded background work, poll macOS open events, handle close requests and title
+    /// Native eframe logic callback: store the first context, run guarded
+    /// background work, poll macOS open events, handle close requests and title
     /// changes, and schedule recovery repaints on the app clock.
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         {
@@ -161,7 +146,6 @@ impl eframe::App for App {
                 (fig.monitors, fig.monitor_scales) = monitors(frame, ppp);
                 fig.monitors_ppp = Some(ppp);
             }
-            control_server::drain_queue(&self.queue, &mut fig.control_queue);
             if let Some(files) = &mut self.files {
                 figcraft_ui_egui::windows::guard(fig, ctx, |fig| files.poll(fig, ctx));
             }
@@ -174,7 +158,7 @@ impl eframe::App for App {
                     figcraft_ui_egui::windows::guard(fig, ctx, |fig| figcraft_ui_egui::menus::invoke(fig, &cmd.id));
                 }
             }
-            // Phase-safe background work: control queues, autosave/recovery deadlines, live polling.
+            // Phase-safe background work: autosave/recovery deadlines, widget timers.
             // It runs on logic-only callbacks too, so it never reads UI input.
             figcraft_ui_egui::windows::guard(fig, ctx, |fig| fig.background_tick(ctx));
             #[cfg(target_os = "macos")]
@@ -218,8 +202,7 @@ impl eframe::App for App {
             // `logic`, after `set_gate`.
             menu.poll(ctx);
         }
-        // Pointer and key events sent over the control channel (`ui.input`), for the window
-        // about to draw.
+        // Pointer and key events queued for the window about to draw (`ui.input`).
         if let Some(events) = with_app(|fig| {
             fig.before_input(ctx);
             figcraft_ui_egui::windows::take_input(fig, raw_input.viewport_id)
@@ -246,18 +229,10 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
-        // Agents and scripts can't reach a closing app: its connection file goes first.
-        with_app(|fig| fig.agents = None);
-        if let Some(control) = self.control.take() {
-            control.stop();
-        }
         // With the app out of reach (busy), its recovery copies stay for the next start.
         let copies = recovery::lock(&self.recovery).take();
         with_app(|fig| {
             services::shutdown(fig, services::config_dir().as_deref(), copies);
-            // An update that waits for the app to close installs now: the app lives in a
-            // thread-local, and the process can end without dropping it.
-            fig.start_pending_update();
         });
         // The controlled exit: on macOS this is the only path that runs (Cmd+Q ends the process
         // inside AppKit after `on_exit`), so the Nightly session record is finished here. The
@@ -354,7 +329,7 @@ fn prepare_launch() -> Option<Vec<std::ffi::OsString>> {
     let launcher_delimited = nightly_build && has_launcher_delimiter(&argv);
     let early = launch_profile::prepare(build_flavor::COMPILED, argv).unwrap_or_else(|error| report_launch_profile_error(&error.to_string()));
     if nightly_build && early.is_version_query() {
-        // Before root validation, logging, the update helper, fonts or any window: a runner reads
+        // Before root validation, logging, fonts or any window: a runner reads
         // this line and the process ends. Nothing else may be printed here.
         use std::io::Write as _;
         let _ = writeln!(std::io::stdout(), "FigCraft {}", build_flavor::version(build_flavor::COMPILED, env!("FIGCRAFT_BUILT_VERSION")));
@@ -366,9 +341,6 @@ fn prepare_launch() -> Option<Vec<std::ffi::OsString>> {
     if let Some(root) = launch_profile::current().root() {
         // Everything that names or finds the app now names the Nightly, from the first frame on.
         figcraft_ui_egui::channel::install_nightly(env!("FIGCRAFT_BUILT_VERSION"), option_env!("FIGCRAFT_BUILD_SHA"));
-        // The suite's font store is shared with the stable app: the Nightly installs and reads its
-        // fonts inside its own profile instead.
-        figcraft_engine::fonts::download::use_store_dir(root.join("Fonts"));
         figcraft_engine::icons::use_dir(root.join("Icons"));
     }
     let args = if launcher_delimited {
@@ -385,20 +357,12 @@ fn open_startup_files(app: &mut FigApp, files: &[String]) {
     }
 }
 
-/// Start the desktop editor with native services, confined file watching and the optional
-/// control channel; all document refreshes continue through the engine command interface.
+/// Start the desktop editor with native services and confined file watching; all document refreshes
+/// continue through the engine command interface.
 fn main() -> eframe::Result {
-    // The launch profile comes before the logger, the update helper, fonts and saved state.
+    // The launch profile comes before the logger, fonts and saved state.
     let Some(arguments) = prepare_launch() else { return Ok(()) };
     let nightly = launch_profile::current().is_nightly();
-    // Windows: the update helper is a copy of this program started with `--finish-update`. The
-    // Nightly has none: the Launcher owns its version.
-    #[cfg(windows)]
-    if !nightly
-        && let Some(result) = craft_update::self_update::finish(&figcraft_ui_egui::UPDATE_APP, &std::env::args_os().skip(1).collect::<Vec<_>>())
-    {
-        std::process::exit(i32::from(result.is_err()));
-    }
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let args: Vec<String> = if nightly {
         // The launcher hands these over after `--`, which `parse` takes as file names verbatim (that
@@ -431,7 +395,7 @@ fn main() -> eframe::Result {
     let args = args::parse(&args);
     if let Some(flag) = args.unknown.first() {
         eprintln!(
-            "FigCraft: unknown option {flag}\nUsage: figcraft [--control PORT] [--automation-read-root DIR]... [--automation-write-root DIR]... [--automation-allow-server URL]... [FILE | figcraft://join?...]..."
+            "FigCraft: unknown option {flag}\nUsage: figcraft [--fresh] [--automation-read-root DIR]... [--automation-write-root DIR]... [FILE]..."
         );
         std::process::exit(2);
     }
@@ -444,9 +408,8 @@ fn main() -> eframe::Result {
     };
     // Shift held as the app starts does what `--fresh` does, read once before any window opens.
     let fresh = start_shift::starts_fresh(args.fresh, start_shift::shift_held);
-    // The control channel is the stable app's (agents, automation): a Nightly never opens one,
-    // and never inherits the environment variable that would.
-    let port = if nightly { None } else { args.control.or_else(|| std::env::var("FIGCRAFT_CONTROL_PORT").ok().and_then(|p| p.parse().ok())) };
+    // Confined to folders, the app was started by a script: it asks the person nothing.
+    let automated = roots.is_some();
     // System fonts: index them in the background, then wake the UI (an idle window draws no frames)
     // to lay text out again with them.
     let ctx_slot: Arc<Mutex<Option<egui::Context>>> = Arc::new(Mutex::new(None));
@@ -465,10 +428,8 @@ fn main() -> eframe::Result {
         fonts_wake();
     });
     let mut session = Session::empty();
-    // Live sessions: the network threads wake the window when something arrives.
-    session.live.install(Box::new(figcraft_collab_net::NetLink::new(Arc::new(wake(&ctx_slot)))));
     // The preferences first: a file named on the command line opens where it was left and goes to
-    // the top of the recent files, and they hold the online files a recovered document may be one of.
+    // the top of the recent files.
     let recovery = recovery::Shared::default();
     // A pen attached at start still opens the window through XWayland (#1180), where craft-tablet's
     // XInput2 reader gives it pressure. craft-tablet's native Wayland reader runs only with
@@ -481,7 +442,6 @@ fn main() -> eframe::Result {
     svc.follow_system_dark(wake(&ctx_slot));
     if let Some(prefs) = svc.prefs.clone() {
         session.prefs = prefs;
-        kept_ports::tell(&mut session);
     }
     session.template_store = svc.template_store();
     // The project library, or on a first run with it the recent design files to start from. It is
@@ -490,18 +450,18 @@ fn main() -> eframe::Result {
     // Only a run with a settings folder keeps it: the `projects.*` commands refuse elsewhere.
     session.projects.kept = svc.has_settings();
     let projects_notice = svc.projects_notice.take();
-    // A desktop run that holds no chosen name signs comments, board stickies and live sessions with
+    // A desktop run that holds no chosen name signs comments and board stickies with
     // the system account's name rather than the default "You" ([`user_name`]). Asked here, where
     // what this run is stays known: whether it has a settings folder to keep a name in, and whether
-    // an agent started it. Nothing has been commented or drawn yet, so the name is in place before
+    // a script started it. Nothing has been commented or drawn yet, so the name is in place before
     // anything can be signed.
-    use_system_user_name(&mut session, asks_for_user_name(svc.has_settings(), port.is_some()), user_name::system);
+    use_system_user_name(&mut session, asks_for_user_name(svc.has_settings(), automated), user_name::system);
     if svc.prefs.is_none() {
         // A first start never signed anything as "You", so no "You" message is this profile's.
         session.prefs.was_default_name = false;
     }
     figcraft_engine::keymap::set_custom(&session.prefs.shortcuts);
-    let first_run = svc.prefs.is_none() && args.join.is_none();
+    let first_run = svc.prefs.is_none();
     // Initialise the interface language before opening files, as startup can now show an import
     // report or retry prompt just like File > Open.
     figcraft_ui_egui::i18n::set(&session.prefs.language, figcraft_ui_egui::Services::system_language(&svc).as_deref());
@@ -513,25 +473,13 @@ fn main() -> eframe::Result {
     let recovery_root = services::config_dir().map(|d| d.join("Recovery"));
     let recovered = recovery_root.as_deref().map(|r| recovery::recover_all(r, session)).unwrap_or_default();
     let mut copies = recovery_root.as_deref().and_then(recovery::Recovery::start);
-    // Copies of online files stay until their files arrive from their servers.
+    // The copies recovered from stay until this run has its own.
     if let Some(r) = copies.as_mut() {
         r.adopt(recovered.waiting);
     }
     *recovery::lock(&recovery) = copies;
-    // Plugins installed from a server's plugin directory live with the user's settings.
+    // Plugins an earlier version installed from a plugin directory live with the user's settings.
     session.plugins.install_dir = services::config_dir().map(|d| d.join("Plugins"));
-    // Every window rates plugins as the installation's one rater id, kept with the preferences.
-    if let Some(dir) = services::config_dir() {
-        session.plugins.rater_store =
-            figcraft_engine::plugin_directory::SharedRater(Some(std::sync::Arc::new(move |mine: &str| services::keep_rater(&dir, mine))));
-    }
-    // Invite links open this app (Windows registers per user at run time; installed builds by
-    // default, never a build from source unless asked). Registering is the stable app's, so a
-    // Nightly links nothing and never touches the registration.
-    if !nightly {
-        session.live.links = figcraft_collab_net::links::system();
-        session.invite_links_startup();
-    }
     let mut failed_open = None;
     // The windows and tabs from last time; preferences kept before windows were have only the
     // open files.
@@ -554,19 +502,8 @@ fn main() -> eframe::Result {
         session.active = i;
     }
     opened.extend(session.docs.iter().map(|d| d.uid).filter(|u| !before.contains(u)));
-    // The home screen offers the last session after a run that didn't get through restoring it;
-    // a restored online file on its way from its server is this run's file.
+    // The home screen offers the last session after a run that didn't get through restoring it.
     let offered = start == services::Start::Guarded;
-    if session.docs.is_empty() && opens_new_file(first_run, port.is_some()) && !offered && session.restore.joining().next().is_none() {
-        let _ = session.execute("file.new", &json!({}));
-    }
-    if nightly {
-        // The Launcher keeps the Nightly on the version it installed.
-        fig.disable_updates();
-    } else {
-        fig.set_startup_update_check(true);
-    }
-    let own_roots = roots.clone();
     let files = file_watch::Watch::start(wake(&ctx_slot), roots.clone());
     fig.automation_roots = roots;
     fig.ui.home = offered;
@@ -578,30 +515,6 @@ fn main() -> eframe::Result {
     if let Some(message) = failed_open {
         fig.show_error(message);
     }
-    if let Some(link) = &args.join {
-        figcraft_ui_egui::live::open_invite(&mut fig, link);
-    }
-    let queue: Arc<Mutex<Vec<ControlRequest>>> = Arc::new(Mutex::new(Vec::new()));
-    let mut control = None;
-    if let Some(p) = port {
-        let (q, slot, events) = (queue.clone(), ctx_slot.clone(), fig.session.events.clone());
-        match agents::serve_port(p, graphics::port_wait(), &mut |listener, token, roots| {
-            control_server::serve_listener(listener, token, roots, q.clone(), slot.clone(), events.clone())
-        }) {
-            Ok(running) => {
-                eprintln!("FigCraft control server listening on 127.0.0.1:{}", running.port());
-                control = Some(running);
-            }
-            Err(e) => {
-                log::error!("control server: {e}");
-                eprintln!("FigCraft control server on port {p}: {e}");
-            }
-        }
-    }
-    let (agent_queue, agent_slot) = (queue.clone(), ctx_slot.clone());
-    // Only a `--control` server that started manages the channel; one that failed leaves the window
-    // to the launcher's switch.
-    let control_port = control.as_ref().map(control_server::Running::port);
     let icon = services::window_icon();
     // The app id is the Wayland app_id and the X11 window class on Linux: the desktop entry's name
     // and StartupWMClass (FreeBSD's package matches the binary's name instead).
@@ -694,22 +607,6 @@ fn main() -> eframe::Result {
                 graphics.opened(&state.adapter.get_info())?;
             }
             with_app(|fig| fig.services.set_egui_context(&cc.egui_ctx));
-            // Agents in the open window, through the person's consent in Preferences or, with the
-            // suite's AI-MCP flag, the ArtCraft Launcher's switch: not in a Nightly, which never
-            // opens the control channel; a window started with `--control` keeps that channel for
-            // the whole run and takes no agents through the link.
-            if !nightly {
-                let ctx = cc.egui_ctx.clone();
-                let switch = agents::switch(move || ctx.request_repaint());
-                with_app(|fig| {
-                    let sink = agents::Sink { queue: agent_queue.clone(), ctx: agent_slot.clone(), events: fig.session.events.clone() };
-                    let link = agents::link(services::config_dir(), switch, own_roots.clone(), sink);
-                    fig.agents = Some(match control_port {
-                        Some(p) => link.launched_with_control(p),
-                        None => link,
-                    });
-                });
-            }
             // Install the macOS app and Window menus through craft-menu: Quit (⌘Q) still asks the app
             // before closing (#857), and registering the Window menu lets AppKit attach Move & Resize
             // (Fn+Ctrl+Arrow window tiling) and the live window list.
@@ -717,8 +614,6 @@ fn main() -> eframe::Result {
             let native_menu = install_macos_menu(&cc.egui_ctx);
             let tablet = craft_tablet::egui::Tablet::start(&cc.egui_ctx, cc.winit_window().cloned(), craft_tablet::egui::Options::new("figcraft"));
             Ok(Box::new(App {
-                queue,
-                control,
                 ctx_slot,
                 title: String::new(),
                 files,
@@ -747,7 +642,7 @@ fn main() -> eframe::Result {
     nightly_session::finish_once(&nightly_record, nightly_notice.load(std::sync::atomic::Ordering::Relaxed));
     // Start again on other graphics, or say why instead of quitting silently: release builds on
     // Windows have no console. A handoff start does not reach the window here.
-    graphics.finish(result, frames, port.is_some())
+    graphics.finish(result, frames, automated)
 }
 
 /// Whether the files open when the app last quit open again: not on a first run (no settings kept
@@ -756,21 +651,14 @@ fn reopens_files(first_run: bool, start_on_home: bool) -> bool {
     !first_run && !start_on_home
 }
 
-/// With nothing open, whether the window starts in a new file rather than on the home screen: only
-/// with a control port open (`--control`), whose callers expect a document to act on. A first run
-/// shows the home screen's tips and templates whatever the port.
-fn opens_new_file(first_run: bool, control: bool) -> bool {
-    !first_run && control
-}
-
 /// Whether this start should ask the system for a name to sign work with ([`user_name`]): the run
 /// has a settings folder, so a name taken now is kept with the preferences and never asked for
-/// again, and it was not started for an agent (`--control`, `FIGCRAFT_CONTROL_PORT`), which has to
-/// sign the same way on every machine. A machine that gives the app nowhere to keep anything
-/// (`FIGCRAFT_CONFIG_DIR` set empty) asks nothing either. The browser build, `figcraft-cli` and the
-/// commands over the control channel never come through here at all.
-fn asks_for_user_name(settings: bool, control: bool) -> bool {
-    settings && !control
+/// again, and it was not started by a script (confined with the `--automation-…-root` flags), which
+/// has to sign the same way on every machine. A machine that gives the app nowhere to keep anything
+/// (`FIGCRAFT_CONFIG_DIR` set empty) asks nothing either. The browser build and
+/// `figcraft-cli` never come through here at all.
+fn asks_for_user_name(settings: bool, automated: bool) -> bool {
+    settings && !automated
 }
 
 /// The system account's name ([`user_name`]) as the name from Preferences, while that is still the
@@ -785,9 +673,9 @@ fn asks_for_user_name(settings: bool, control: bool) -> bool {
 /// on a desktop start is filled from the account again; the name to keep is one typed there.
 ///
 /// The name goes through `pref.userName`, as one typed in Preferences does, so it is cleaned the
-/// same way: trimmed, control characters out, capped at `figcraft_engine::live::MAX_NAME`. That
+/// same way: trimmed, control characters out, and cut at the longest name kept. That
 /// command is not journaled and touches no document, so nothing becomes dirty and no undo step
-/// appears, and a live session renames you at once, as typing the name does.
+/// appears.
 fn use_system_user_name(session: &mut Session, ask: bool, system: impl FnOnce() -> Option<String>) {
     let stored = session.prefs.user_name.trim();
     if !ask || !(stored.is_empty() || stored == figcraft_engine::cmd::comment::DEFAULT_AUTHOR) {
@@ -949,20 +837,13 @@ mod title_bar_tests {
 
 #[cfg(test)]
 mod start_tests {
-    use super::{opens_new_file, reopens_files};
+    use super::reopens_files;
 
     #[test]
     fn the_last_files_reopen_unless_the_home_preference_asks_or_on_a_first_run() {
         assert!(reopens_files(false, false), "by default");
         assert!(!reopens_files(false, true), "Home when the preference asks");
         assert!(!reopens_files(true, false), "a first run has nothing to reopen");
-    }
-
-    #[test]
-    fn with_nothing_open_only_control_callers_start_in_a_new_file() {
-        assert!(!opens_new_file(false, false), "the home screen, not an empty file");
-        assert!(opens_new_file(false, true), "--control starts with a document");
-        assert!(!opens_new_file(true, true), "a first run shows the home screen");
     }
 }
 
@@ -1042,7 +923,6 @@ mod system_name_tests {
         let mut s = Session::new();
         use_system_user_name(&mut s, true, || Some(" Ada\u{7} Lovelace\n".into()));
         assert_eq!(s.prefs.user_name, "Ada Lovelace", "cleaned as a name typed in Preferences is");
-        assert_eq!(figcraft_engine::live::display_name(&s.prefs), "Ada Lovelace", "and it names you in a live session");
         // A name chosen since, this run or an earlier one, is never asked over.
         let mut asked = false;
         use_system_user_name(&mut s, true, || {
@@ -1118,10 +998,10 @@ mod system_name_tests {
     }
 
     #[test]
-    fn only_a_run_with_a_settings_folder_and_no_agent_asks() {
+    fn only_a_run_with_a_settings_folder_and_no_script_asks() {
         assert!(asks_for_user_name(true, false), "a desktop run with somewhere to keep the name");
         assert!(!asks_for_user_name(false, false), "nowhere to keep a name");
-        assert!(!asks_for_user_name(true, true), "--control: started for an agent");
+        assert!(!asks_for_user_name(true, true), "confined: started by a script");
         assert!(!asks_for_user_name(false, true), "neither a settings folder nor a person");
     }
 
@@ -1142,11 +1022,11 @@ mod system_name_tests {
     }
 
     #[test]
-    fn a_run_without_a_settings_folder_or_an_agents_run_never_asks() {
-        for (settings, control, why) in [(false, false, "no settings folder"), (true, true, "started for an agent")] {
+    fn a_run_without_a_settings_folder_or_a_scripts_run_never_asks() {
+        for (settings, automated, why) in [(false, false, "no settings folder"), (true, true, "started by a script")] {
             let mut asked = false;
             let mut s = Session::new();
-            use_system_user_name(&mut s, asks_for_user_name(settings, control), || {
+            use_system_user_name(&mut s, asks_for_user_name(settings, automated), || {
                 asked = true;
                 Some("Ada Lovelace".into())
             });

@@ -1,5 +1,5 @@
-//! Rename layers from their content (`object.renameFromContent`): the model connected in the
-//! Agent tab names the selected layers and their descendants after what they hold.
+//! Rename layers from their content (`object.renameFromContent`): describe the selected
+//! layers and their descendants by what they hold, and name them after it.
 //!
 //! The rule: only a default name is replaced, the name the app gives a new layer ("Frame 12",
 //! "Rectangle 3", "Text"). These stay as they are:
@@ -12,15 +12,14 @@
 //!   are sent as context only: their text (overrides included) says what the instance is for;
 //! - a library's copy (read-only here).
 //!
-//! Without `names` the command hands the layers to the window, which asks the model and comes back
-//! with `names`, checked against the same rule and the same selection and applied as one undo step.
+//! `list: true` answers with the layers and their content; `names` gives the names, checked against
+//! the same rule and the same selection and applied as one undo step.
 
 use std::collections::BTreeSet;
 
 use figcraft_doc::{Document, Node, NodeId, NodeKind};
 use serde_json::{Value, json};
 
-use crate::agent::AgentModel;
 use crate::params::{boolean, get, id_of, req_targets};
 use crate::{EngineError, Result, Session, bad};
 
@@ -189,60 +188,7 @@ pub(crate) fn rename_from_content(s: &mut Session, p: &Value) -> Result<Value> {
         let count = layers.iter().filter(|l| l["rename"] == json!(true)).count();
         return Ok(json!({"layers": layers, "renameable": count}));
     }
-    match s.agent_model {
-        AgentModel::None => {
-            return Err(EngineError::Disabled(
-                CMD.into(),
-                "no AI model is connected: connect one in the Agent tab to rename layers from their content".into(),
-            ));
-        }
-        AgentModel::Busy => return Err(EngineError::Disabled(CMD.into(), "layers are already being renamed: try again when that finishes".into())),
-        AgentModel::ToolsOnly => {
-            return Err(EngineError::Disabled(
-                CMD.into(),
-                "the AI model in the Agent tab is connected through a command-line agent, which runs with the tools of its own setup: connect a model with an API key to rename layers from their content".into(),
-            ));
-        }
-        AgentModel::Ready => {}
-    }
-    // The window applies the model's names to the file in front when they come back: one behind it
-    // would have its request answered and the names thrown away.
-    if s.behind_front {
-        return Err(EngineError::Disabled(
-            CMD.into(),
-            "the model renames layers in the file in front: bring this file to the front first, or apply names of your own with `names`".into(),
-        ));
-    }
-    // A file that can't be edited now isn't sent: the names couldn't be applied. (They are
-    // checked again when they come back, in case that changed meanwhile.)
-    let ds = s.ds()?;
-    if ds.preview.is_some() {
-        return Err(EngineError::Disabled(CMD.into(), crate::PREVIEW_READ_ONLY.into()));
-    }
-    if let Some(why) = s.live_read_only(ds.uid) {
-        return Err(EngineError::Disabled(CMD.into(), why.into()));
-    }
-    let layers = describe(s.doc()?, &roots)?;
-    let count = layers.iter().filter(|l| l["rename"] == json!(true)).count();
-    if count == 0 {
-        return Err(EngineError::Disabled(
-            CMD.into(),
-            "no layer in the selection has a default name such as \"Frame 12\" (names given by hand are kept)".into(),
-        ));
-    }
-    let ids: Vec<u64> = roots.iter().map(|i| i.0).collect();
-    // Each layer to rename by its lasting token too: an id can be given again to a new layer
-    // (undo a layer's creation, draw another) while the model answers.
-    let document = s.doc()?;
-    let guids: serde_json::Map<String, Value> = layers
-        .iter()
-        .filter(|l| l["rename"] == json!(true))
-        .filter_map(|l| l["id"].as_u64())
-        .filter_map(|id| Some((id.to_string(), json!(document.node(NodeId(id))?.guid.to_string()))))
-        .collect();
-    let doc = s.ds()?.uid;
-    s.request_ui("agent.renameLayers", json!({"doc": doc, "ids": ids, "layers": layers, "guids": guids}));
-    Ok(json!({"sent": count}))
+    Err(bad(CMD, "pass `names` ({id: name}) for the layers `list: true` gives"))
 }
 
 /// Apply the names (`{id: name}` or `[{id, name}]`) to the layers of `roots` the rule lets change,
@@ -291,7 +237,7 @@ fn apply(s: &mut Session, roots: &[NodeId], names: &Value) -> Result<Value> {
     }
     // Directly, in one undo step: each name is for one layer only, so the matching layers of
     // other variants keep theirs even when variants are edited together. The checks every edit
-    // goes through (a version shown read-only, a live session's access, library copies) run inside
+    // goes through (a version shown read-only, library copies) run inside
     // the group, before normalising (which settles the layers the edit touched, as a command's
     // own checks see them first), so a refused rename leaves the undo and redo history as they
     // were.

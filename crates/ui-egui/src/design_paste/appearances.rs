@@ -164,7 +164,7 @@ fn start(app: &mut FigApp, file: Value) {
             } else {
                 return Err("The source SVG exceeds the import limit.".to_owned());
             };
-            let source_renditions::MatchedRows { rows, unmatched: skipped, notes } = source_renditions::match_rows(&doc, &bytes, None)?;
+            let source_renditions::MatchedRows { rows, unmatched: skipped, notes } = source_renditions::match_rows(&doc, &bytes)?;
             let saved = dir.as_deref().map_or(0, |dir| save(dir, &rows));
             Ok(MatchedAppearances { rows, saved, skipped, notes })
         })();

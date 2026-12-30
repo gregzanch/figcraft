@@ -14,9 +14,9 @@
 <h1 align="center">FigCraft</h1>
 
 <p align="center">
-  <b>Interface design and prototyping: open source, collaborative and built in pure Rust.</b><br>
+  <b>Interface design and prototyping: open source, offline and built in pure Rust.</b><br>
   Frames, auto layout, components and variants, vector networks, styles, variables and prototypes,<br>
-  in a native app that opens instantly and works offline. Open source, and yours.
+  in a native app that opens instantly and never goes online. Open source, and yours.
 </p>
 
 <p align="center">
@@ -77,11 +77,11 @@
     </td>
     <td width="25%" valign="top">
       <h3>🔌 Offline and private</h3>
-      Your files are plain <code>.figcraft</code> archives on your own disk. No account, no telemetry, and nothing leaves your computer unless you share a file (<a href="#privacy-and-online-sharing">what sharing sends where</a>). SVG, PNG, JPG, WebP and PDF in and out; <code>.fig</code> files open (best effort), and so do designs exported as the public REST API file JSON, with their prototypes and variables.
+      Your files are plain <code>.figcraft</code> archives on your own disk. No account, no telemetry, no update checks: the app makes and accepts no network connections (<a href="#offline-by-design">what that covers</a>). SVG, PNG, JPG, WebP and PDF in and out; <code>.fig</code> files open (best effort), and so do designs exported as the public REST API file JSON, with their prototypes and variables.
     </td>
     <td width="25%" valign="top">
       <h3>🤖 Agent-ready</h3>
-      Every menu item, tool and drag is a command, so the same engine runs from the UI, the CLI, a JSON control channel or an MCP server.
+      Every menu item, tool and drag is a command, so the same engine runs from the UI, the CLI or an MCP server on standard input and output.
     </td>
   </tr>
 </table>
@@ -117,16 +117,12 @@
   <p align="center"><sub><b>Layout grids and styles, light theme</b>: a 12-column grid, paint, text, effect and grid styles, charts drawn from shapes · <code>examples/ridgeline-studio-dashboard.figcraft</code></sub></p>
 </td>
 <td width="50%" valign="top">
-  <img src="docs/images/shot-7-collab.png" alt="A live session seen from one participant's window: avatars of three people in the top right, a Priya Nair is spotlighting banner with a Follow button, Priya's green cursor and selection outline on the dark home screen's trail card, and Jonas Ortiz's purple cursor and selection on the Start hike button with his cursor chat bubble asking whether the button should stay pinned while scrolling" width="100%">
-  <p align="center"><sub><b>Live sessions</b>: three apps on one <code>figcraft-server</code> file, with cursors, selections, cursor chat and spotlight</sub></p>
+  <img src="docs/images/shot-8-board.png" alt="A board file named Sprint retro on a dot grid: a Sprint 14 retro made from the retrospective template, with Went well, To improve and Next steps sections of sticky notes, vote counts of 3, 2, 1 and 1 on four stickies after a vote has ended, and below it a pull request flow chart from the flow chart template whose shapes are joined by straight and elbow connectors with Yes and No labels; a timer pill in the top right shows 4:30 left with pause, add a minute, stop and Results buttons" width="100%">
+  <p align="center"><sub><b>Boards</b>: a whiteboard file kind with sticky notes, templates, connectors, a timer and voting</sub></p>
 </td>
 </tr>
 <tr>
-<td width="50%" valign="top">
-  <img src="docs/images/shot-8-board.png" alt="A board file named Sprint retro on a dot grid: a Sprint 14 retro made from the retrospective template, with Went well, To improve and Next steps sections of sticky notes, vote counts of 3, 2, 1 and 1 on four stickies after a vote has ended, and below it a pull request flow chart from the flow chart template whose shapes are joined by straight and elbow connectors with Yes and No labels; a timer pill in the top right shows 4:30 left with pause, add a minute, stop and Results buttons" width="100%">
-  <p align="center"><sub><b>Boards</b>: a whiteboard file kind with sticky notes, templates, connectors, a shared timer and voting, in the same live sessions</sub></p>
-</td>
-<td width="50%" valign="top">
+<td width="50%" valign="top" colspan="2">
   <img src="docs/images/shot-9-devmode-measure.png" alt="Developer Mode on the Ridgeline home screen with the featured trail card selected: red redlines kept on the canvas show 118.3 from the card to the search field, 62.1 from the card to the first trail row and 256.3 along the card's left side, and the Inspect panel's Measurements section lists the three with their values under an Add measurement menu" width="100%">
   <p align="center"><sub><b>Developer Mode measurements</b>: redlines placed between layers or along a side, saved in the file and following the layers · <code>examples/ridgeline-app.figcraft</code></sub></p>
 </td>
@@ -218,7 +214,7 @@ exposes to agents, and exported at 2x by FigCraft's own renderer. The source fil
 
 ## Built for agents
 
-Every menu item, tool and gesture runs a command from one registry of 400+ commands. The UI, the CLI, the JSON control channel and the MCP server all call the same commands, so anything you can click, a script or an AI agent can do too.
+Every menu item, tool and gesture runs a command from one registry of 400+ commands. The UI, the CLI and the MCP server all call the same commands, so anything you can click, a script or an AI agent can do too.
 
 ```sh
 # Headless: render and export
@@ -232,14 +228,12 @@ figcraft-cli run build-card.json --out card.figcraft
 figcraft-cli commands
 figcraft-cli commands layout.add
 
-# Let an agent work in the open window over MCP (once agents are on in Preferences › Integrations › AI agents,
-# or in the ArtCraft Launcher's switch with the suite's AI-MCP flag)
-figcraft-cli mcp --automation-read-root AGENT_FOLDER --automation-write-root AGENT_FOLDER
-# Or headless: the files its calls name stay inside these folders (docs/mcp.md lists the exceptions)
-figcraft-cli mcp --headless --automation-read-root DIR --automation-write-root DIR
+# Serve an agent over standard input and output: the files its calls name stay inside these folders
+# (docs/mcp.md lists the exceptions)
+figcraft-cli mcp --automation-read-root DIR --automation-write-root DIR
 ```
 
-The desktop app also offers a loopback-only control channel (`figcraft --control <port>`) for inspecting UI state, driving tools with pointer and key events, and taking screenshots. See [`docs/control-protocol.md`](docs/control-protocol.md), [`docs/mcp.md`](docs/mcp.md) and [`docs/cli.md`](docs/cli.md).
+The app itself has no control port, no built-in AI assistant and no model provider: an MCP client you already use starts `figcraft-cli mcp` as a process of its own and talks to it over a pipe. See [`docs/mcp.md`](docs/mcp.md) and [`docs/cli.md`](docs/cli.md).
 
 ## Under the hood
 
@@ -247,24 +241,22 @@ The desktop app also offers a loopback-only control channel (`figcraft --control
 - **Persistent data:** the document lives in an immutable ordered map, so undo snapshots are cheap and layout, component sync and text measurement only revisit what changed.
 - **Its own renderer:** tiny-skia on every core for the canvas and exports, with layer blending, effects and masks; booleans from linesweeper, geometry from kurbo, text from skrifa and HarfRust.
 - **Runs in the browser:** the whole engine and UI compile to WebAssembly.
-- **Accessible:** screen readers get names, roles, values and states for the tools, layer rows, fields, dropdowns, tabs and menus (AccessKit on desktop), a board's stickies, shapes, text, code blocks and connectors are read by their text in reading order (top to bottom, then left to right, with each section a region that holds its own objects), F6 moves the keyboard between the toolbar, layers, canvas and properties (Tab within them, Escape back to the canvas), the system's reduce-motion setting is honoured, and panel text meets WCAG AA contrast in both themes. The interface accent (selection, focus, active tools, primary buttons) is a preference: choose a preset, use the colour picker or enter a hex value. Your profile circle uses the accent outside live sessions. Share and active tool buttons use an automatic foreground colour by default, or you can choose one in Preferences.
-- **Preferences** groups settings under General, Appearance, Canvas and Collaboration. On desktop, Files contains the save and recovery options. Integrations appears when clipboard image settings or AI agent settings are available. Screen readers can navigate by section heading.
+- **Accessible:** screen readers get names, roles, values and states for the tools, layer rows, fields, dropdowns, tabs and menus (AccessKit on desktop), a board's stickies, shapes, text, code blocks and connectors are read by their text in reading order (top to bottom, then left to right, with each section a region that holds its own objects), F6 moves the keyboard between the toolbar, layers, canvas and properties (Tab within them, Escape back to the canvas), the system's reduce-motion setting is honoured, and panel text meets WCAG AA contrast in both themes. The interface accent (selection, focus, active tools, primary buttons) is a preference: choose a preset, use the colour picker or enter a hex value. Active tool buttons use an automatic foreground colour by default, or you can choose one in Preferences.
+- **Preferences** groups settings under sections such as General, Appearance and Canvas. On desktop, Files contains the save and recovery options. Screen readers can navigate by section heading.
 - **Languages:** English, Russian and Turkish (reviewed by native speakers), and Spanish, French, German, Brazilian Portuguese, Japanese, Korean, Simplified Chinese, Czech, Indonesian, Georgian, Vietnamese and Bosnian drafts, picked in Preferences or taken from the system or browser and switched live; adding a language is one catalog file ([`docs/translating.md`](docs/translating.md)).
 - **Plugins:** sandboxed WebAssembly plugins (a metered, pure-Rust interpreter with a memory cap and no file or network access, in the browser too) that act through the same commands, each run one undo step, within the permissions their manifest asks for. A Rust SDK and nine example plugins are in [`plugins/`](plugins) — including Watchface layer names (`theme-names`), which checks layer names against our team's naming convention for a Theme Studio handoff, and Tick ring (`tick-ring`), which draws a dial's minute ticks and hour batons; see [`docs/plugins.md`](docs/plugins.md).
-- **Live sessions (preview):** share the open file from the app (Share ▸ Start sharing: online through a server, on your local network, or privately from your own app to people you let in one by one), give the others the short join code it shows (or the invite link), and edit it together: everyone's changes sync live, with cursors, selections, avatars and follow, and undo takes back only your own changes. Others join from the desktop app (invite links open it) or from the browser build; a private session is joined from the desktop app only. See [`docs/collab-protocol.md`](docs/collab-protocol.md).
-- **A server of your own (preview):** `figcraft-server` keeps a team's files, publishes them from the app (File ▸ Publish to server…, or Share ▸ Online with your server in Preferences) and hands out share links and join codes that let people edit or only view; files survive restarts and apps reconnect where they were. No accounts yet: links are the access. Releases ship it for Linux, and the desktop app joins over `wss://`; [hosting it on a rented Linux server](docs/server.md#deploy-on-a-linux-server) takes a systemd unit and Caddy or nginx (or Docker). See [`docs/server.md`](docs/server.md).
+- **Branches:** copy the open file into a branch, work on it in its own tab, review what changed on both sides and merge it back, all inside the file on your disk.
 - **Never crashes:** no `unwrap`, `expect` or `panic` in shipped code, enforced by clippy; commands run behind a guard so a bug fails one action, not your session.
 - **Clean-room:** implemented from public documentation and observed behaviour only. No proprietary code, file formats, icons or images.
 
 ## Get started
 
 ```sh
-git clone https://github.com/storytold/figcraft
+git clone https://github.com/gregzanch/figcraft
 cd figcraft
 cargo run --release -p figcraft            # the desktop app
-cargo run --release -p figcraft-server     # the collaboration server (docs/server.md)
 cargo test --workspace                     # the test suite
-cargo xtask ci                             # fmt, clippy, tests, layering and asset checks
+cargo xtask ci                             # fmt, clippy, tests, layering, asset and offline checks
 ```
 
 Fonts for the UI and the Text tool come from [craft-fonts](https://github.com/storytold/craft-fonts), cloned next to this repository (`../craft-fonts`); without it FigCraft falls back to your system fonts.
@@ -285,53 +277,29 @@ For the web build, install [trunk](https://trunkrs.dev/) and run `cargo xtask wa
 
 New contributors and AI agents: start with [`AGENTS.md`](AGENTS.md), then [`docs/`](docs/).
 
-The [latest GitHub release](https://github.com/storytold/figcraft/releases/latest) includes macOS
-(Apple silicon and Intel, signed and notarized), Windows (x64 and ARM64), Linux (AppImage, Debian, RPM, Flatpak, Arch
-Linux, and tarball), FreeBSD (x86_64 and ARM64), and web builds. For 32-bit Windows,
-[FigCraft v0.16.0](https://github.com/storytold/figcraft/releases/tag/v0.16.0) was the last release
-with both an x86 MSI and portable ZIP. Maintainers can find build, signing, and publication instructions
-in [`docs/releasing.md`](docs/releasing.md).
-
-Current prebuilt FreeBSD downloads require FreeBSD 15.1 or later; they are not compatible with FreeBSD 14.x.
-
-On macOS (11 Big Sur or later) and Linux, [Homebrew](https://brew.sh) installs the app, and `brew upgrade` keeps it current:
-
-```sh
-brew install --cask figcraft
-```
+This offline version is built from source, as above. **Upstream's releases and Homebrew cask are not
+it**: they are the full FigCraft, with live sessions and update checks. `packaging/` holds the
+scripts that make installers from this source ([`docs/releasing.md`](docs/releasing.md)). Building
+downloads the Rust packages it is made of from crates.io and GitHub; the app that comes out does not
+go online.
 
 > [!IMPORTANT]
-> **Status:** FigCraft is in **alpha**: about 49% of the way to replacing proprietary tools for real work, by our own estimate. Nearly all tracked interface design actions in the menu checklist are wired ([`docs/parity-checklist.md`](docs/parity-checklist.md)) and the core editor works end to end, but FigCraft opens `.fig` files only best effort, has only a first preview of multiplayer (live sessions hosted from the app or a self-hosted server, with per-person undo and share links to edit or to view; no accounts, teams or cloud yet), runs its own WebAssembly plugins, and hasn't been checked against real design documents. The honest, area-by-area picture is in the [roadmap](ROADMAP.md) and [`docs/target-app-parity.md`](docs/target-app-parity.md). Expect rough edges and please file issues, or tell us what broke on [Discord](https://discord.gg/artcraft).
+> **Status:** FigCraft is in **alpha**: about 49% of the way to replacing proprietary tools for real work, by our own estimate. Nearly all tracked interface design actions in the menu checklist are wired ([`docs/parity-checklist.md`](docs/parity-checklist.md)) and the core editor works end to end, but FigCraft opens `.fig` files only best effort, has no multiplayer in this version, runs its own WebAssembly plugins, and hasn't been checked against real design documents. The honest, area-by-area picture is in the [roadmap](ROADMAP.md) and [`docs/target-app-parity.md`](docs/target-app-parity.md). Expect rough edges and please file issues, or tell us what broke on [Discord](https://discord.gg/artcraft).
 
-## Privacy and online sharing
+## Offline by design
 
-FigCraft works offline: it has no account and no telemetry, and it contacts no server until you
-share or join a file. Live sessions are a **preview**. Before you share anything that matters,
-know what sharing does:
+This version of FigCraft makes no network connections and accepts none. Multiplayer, online sharing
+and its server, update checks, the AI assistant, online plugin directories, libraries on a server, and
+font, icon and link preview downloads are not switched off: their code and the packages they used are
+gone. `cargo xtask offline` (part of `cargo xtask ci`) fails if any of it comes back.
 
-- **Share ▸ Online uploads the file to a server.** By default that is the public server at
-  `collab.craftapps.dev`; you can set another one, or your own, in Preferences (and a build can
-  ship without it: [`docs/releasing.md`](docs/releasing.md#the-default-server)). The file stays on
-  the server after you stop sharing, until you remove it (Share ▸ Advanced ▸ Remove from server…)
-  or nobody has opened it for a while (14 days on the default server), when the server deletes it.
-- **It is not end-to-end encrypted.** The connection to the server is encrypted (TLS), but the
-  server stores the file unencrypted and whoever runs the server can read it. Don't share
-  confidential work through a server you don't trust; run your own
-  ([`docs/server.md`](docs/server.md)) or share on the local network instead.
-- **Online and on the local network, the code or link is the access.** There are no accounts:
-  anyone who has an edit code or link can open and change the file, anyone with a view code or
-  link can open it. Stop sharing revokes them and disconnects everyone else. A private session is
-  different (below).
-- **Share ▸ Local network involves no server**, but it is not encrypted either: your app hosts
-  the session and others connect to it directly, so use it on networks you trust.
-- **Share ▸ Private involves no server and is encrypted.** Your app hosts the session, and each
-  person gets an invite link that works once. A link alone opens nothing: they wait until you let
-  them in, and you can compare a code with them first. "Let people on other networks join" is off
-  until you turn it on; it asks your router to open one port while you share.
-- **No guarantees.** The public server is offered as is, without backups or uptime promises, and
-  files on it can be removed. Keep your own saved copy of anything you share.
+What stays is on your computer: files, libraries and branches, plugins you install from a folder,
+the clipboard, exports, recovery copies, the command line tool and the MCP server on standard input
+and output. Links in a design are copied, not opened. Files that were online with another version
+still open; what they kept about sharing is left alone.
 
-The default server's terms are in [`docs/online-sharing-terms.md`](docs/online-sharing-terms.md).
+[`docs/offline.md`](docs/offline.md) lists every input and output and what an app can't rule out,
+such as a network drive you save to.
 
 ## The Crafting Apps
 

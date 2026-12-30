@@ -2,7 +2,7 @@
 //! ([`figcraft_ui_egui::document_store`]), which the page opens in place of the home screen and
 //! saves as it changes; `data-document-name` is its name.
 
-use figcraft_ui_egui::document_store::{DocKey, LastChanges, Opening, SaveState, document_name, stopped_message};
+use figcraft_ui_egui::document_store::{DocKey, LastChanges, Opening, document_name, stopped_message};
 
 use crate::recovery::{Copies, Slot, add, take_out};
 
@@ -24,32 +24,6 @@ pub fn named(key: Option<&str>, name: Option<&str>) -> Named {
         None => Named::Nothing,
         Some(None) => Named::Unusable,
         Some(Some(key)) => Named::Document { key, name: document_name(name) },
-    }
-}
-
-/// Where the page goes once everything is saved.
-#[derive(Debug, Default)]
-pub struct Leaving(Option<String>);
-
-impl Leaving {
-    /// Go to `url` once everything is saved. Given back to go at once when saving fails or this was
-    /// asked before: the browser then asks whether to leave.
-    pub fn ask(&mut self, url: &str, state: Option<SaveState>) -> Option<String> {
-        let waits = self.0.take().is_none() && matches!(state, Some(SaveState::Saving | SaveState::Saved));
-        if !waits {
-            return Some(url.to_string());
-        }
-        self.0 = Some(url.to_string());
-        None
-    }
-
-    /// Saving came to `state`: where to go now, if anywhere. A save that failed ends the wait:
-    /// leaving much later, when one works again, would come out of nowhere.
-    pub fn next(&mut self, state: Option<SaveState>) -> Option<String> {
-        if state == Some(SaveState::Saving) {
-            return None;
-        }
-        self.0.take().filter(|_| state == Some(SaveState::Saved))
     }
 }
 
@@ -163,7 +137,7 @@ mod page {
     use wasm_bindgen::JsCast as _;
     use wasm_bindgen::closure::Closure;
 
-    use super::{Leaving, Loading, Rescue, asks_before_leaving};
+    use super::{Loading, Rescue, asks_before_leaving};
     use crate::document_store::IndexedDbStore;
     use crate::recovery::Copies;
     use crate::web::LocalSlot;
@@ -179,7 +153,6 @@ mod page {
         autosave: DocumentAutosave,
         store: IndexedDbStore,
         name: String,
-        leaving: Leaving,
         loading: Loading,
         /// How many other tabs have unsaved changes, which leaving the page loses.
         others: usize,
@@ -205,7 +178,6 @@ mod page {
                 autosave: DocumentAutosave::start(key, name.clone(), Box::new(store.clone())),
                 store,
                 name,
-                leaving: Leaving::default(),
                 loading: Loading::default(),
                 others: 0,
                 later: false,
@@ -234,7 +206,6 @@ mod page {
             if let (Some(news), Some(status)) = (state.and_then(|state| kept.announcer.next(state)), &kept.status) {
                 status.set_text_content(Some(news));
             }
-            let leave = kept.leaving.next(state);
             let refused = loading.is_some() && kept.autosave.refused_file().is_some();
             // The browser may ask the page about leaving before this returns (`save_before_leaving`).
             drop(held);
@@ -242,9 +213,6 @@ mod page {
                 // Not in the frame: the canvas hears that it loses the focus.
                 let document = self.clone();
                 wasm_bindgen_futures::spawn_local(async move { document.offer_refused_file() });
-            }
-            if let Some(url) = leave {
-                go(&url);
             }
             loading == Some(None)
         }
@@ -332,21 +300,6 @@ mod page {
                     _ => Delivery::Pending,
                 }
             })
-        }
-
-        /// Go to `url` once everything is saved ([`Leaving`]).
-        pub fn leave_for(&self, url: &str, ctx: &egui::Context) {
-            let mut kept = self.0.borrow_mut();
-            let state = kept.autosave.state();
-            let now = kept.leaving.ask(url, state);
-            drop(kept);
-            match now {
-                Some(url) => go(&url),
-                None => {
-                    self.0.borrow_mut().autosave.save_now();
-                    ctx.request_repaint();
-                }
-            }
         }
 
         /// Save as the page is hidden or closed: a hidden page may never run again. Closing with
@@ -449,12 +402,6 @@ mod page {
         Some(line)
     }
 
-    fn go(url: &str) {
-        if let Some(Err(e)) = web_sys::window().map(|w| w.location().set_href(url)) {
-            log::error!("couldn't go to {url}: {e:?}");
-        }
-    }
-
     /// Monotonic, unlike the date.
     fn now_secs() -> f64 {
         web_sys::window().and_then(|w| w.performance()).map_or(0.0, |p| p.now() / 1000.0)
@@ -463,8 +410,6 @@ mod page {
 
 #[cfg(test)]
 mod tests {
-    use figcraft_ui_egui::document_store::Conflict;
-
     use super::*;
 
     #[test]
@@ -585,30 +530,5 @@ mod tests {
         assert!(rescue.says(false, false, &slot).contains("the browser had room for"));
         assert!(rescue.says(true, false, &slot).contains("Reload the page to get your unsaved files back."));
         assert_eq!(slot.list(), ["other"]);
-    }
-
-    #[test]
-    fn leaving_waits_for_the_save_running_and_not_for_one_that_fails() {
-        let (go, saving) = (Some("https://example.com".to_string()), Some(SaveState::Saving));
-        let mut leaving = Leaving::default();
-        assert_eq!(leaving.ask("https://example.com", saving), None);
-        assert_eq!(leaving.next(saving), None);
-        assert_eq!(leaving.next(Some(SaveState::Saved)), go);
-        assert_eq!(leaving.next(Some(SaveState::Saved)), None, "left twice");
-
-        for failed in [SaveState::Failing(Default::default()), SaveState::Conflict(Conflict::Changed)] {
-            assert_eq!(leaving.ask("https://example.com", saving), None);
-            assert_eq!(leaving.next(Some(failed)), None);
-            assert_eq!(leaving.next(Some(SaveState::Saved)), None, "left long after the save failed");
-            assert_eq!(leaving.ask("https://example.com", Some(failed)), go);
-        }
-    }
-
-    #[test]
-    fn a_leave_the_browser_was_asked_about_does_not_happen_later() {
-        let mut leaving = Leaving::default();
-        assert_eq!(leaving.ask("https://example.com", Some(SaveState::Saving)), None);
-        assert!(leaving.ask("https://example.com", Some(SaveState::Saving)).is_some(), "asked twice goes at once");
-        assert_eq!(leaving.next(Some(SaveState::Saved)), None, "left after the user chose to stay");
     }
 }

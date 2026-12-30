@@ -4,7 +4,7 @@
 //! Commands that would close such a loop are refused ([`check_component_cycles`]);
 //! files that hold one are broken on opening ([`break_component_cycles`]); and a rebuild never
 //! expands an instance inside a copy of itself ([`expansion_layers`]), for loops that arrive some
-//! other way (two edits merged in a live session).
+//! other way (a branch merged into its main file).
 
 use super::patch::rebuild_instances;
 use super::{BTreeMap, BTreeSet, Document, NodeId, NodeKind, PROP_BINDING, PropDef, inside_instance, root_instance};

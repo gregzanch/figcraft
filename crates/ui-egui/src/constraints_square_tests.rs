@@ -148,7 +148,7 @@ fn a_pinned_side_still_shows_when_the_accent_is_the_fields_colour() {
         assert_eq!(t.accent, field, "{theme}: the accent is the field's colour");
         // The rectangle is pinned left and top: those bars are lit.
         let left = part(&u, Pin::Left);
-        let lit: Vec<_> = crate::live_tests::flat(&out.shapes)
+        let lit: Vec<_> = crate::test_view::flat(&out.shapes)
             .into_iter()
             .filter_map(|s| match s {
                 egui::Shape::LineSegment { points, stroke } if stroke.width >= 2.0 && left.contains(points[0]) => Some(stroke.color),

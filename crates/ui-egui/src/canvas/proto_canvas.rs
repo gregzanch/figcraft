@@ -964,7 +964,7 @@ mod tests {
         let history = u.app.session.undo_depth();
         u.button(tag.min + offset, true);
         u.frame(vec![egui::Event::PointerMoved(edge)]);
-        let shapes = crate::live_tests::flat(&u.frame_output(vec![]).shapes);
+        let shapes = crate::test_view::flat(&u.frame_output(vec![]).shapes);
         assert!(u.app.session.ds().unwrap().view.cx > 0.0);
         assert!(
             shapes

@@ -1,4 +1,4 @@
-use super::{Arc, Clipboard, DocState, Document, Prefs, Session, background, cmd, events, library, live, plugins, tools};
+use super::{Arc, Clipboard, DocState, Document, Prefs, Session, cmd, events, library, plugins, tools};
 
 impl Session {
     /// A session with one new document.
@@ -36,8 +36,6 @@ impl Session {
             message: None,
             libraries: library::Cache::default(),
             plugins: plugins::Runtime::default(),
-            live: live::Lives::default(),
-            background: background::Background::default(),
             projects: crate::projects::Projects::default(),
             restore: crate::restore::State::default(),
             tab_groups: crate::tab_groups::TabGroups::default(),
@@ -45,12 +43,7 @@ impl Session {
             pending_events: Vec::new(),
             save_gates: Vec::new(),
             agent: None,
-            agent_presence: None,
-            agent_model: Default::default(),
-            vector_generating: false,
-            behind_front: false,
             return_point: None,
-            agent_follow: None,
         }
     }
 

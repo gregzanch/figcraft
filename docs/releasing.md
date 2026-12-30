@@ -1,13 +1,18 @@
 # Releasing FigCraft
 
 Every push to the `release` branch runs `.github/workflows/release.yml`. The workflow builds
-installers for macOS, Windows, Linux and the web, plus a FreeBSD tarball and the collaboration
-server for Linux, then creates or updates a **draft** GitHub Release named `FigCraft v<version>`.
+installers for macOS, Windows, Linux and the web, plus a FreeBSD tarball, then creates or updates a **draft** GitHub Release named `FigCraft v<version>`.
 Nobody sees a draft until a maintainer publishes it.
 
 This is FigCraft's copy of the shared [release playbook](release-playbook.md) (PhotoCraft is the
 reference implementation). User-facing names say **FigCraft**. Files, binaries and ids stay
 lowercase (`figcraft-<version>-<platform>-<arch>.<ext>`, `ai.storyteller.figcraft`).
+
+This page describes how upstream (`storytold/figcraft`) builds and publishes. The release and nightly
+jobs only run in that repository, with its signing secrets, so a fork that wants installers runs the
+`packaging/` scripts itself. The app they build [works offline](offline.md); building it does not:
+Cargo fetches the crates in `Cargo.lock` from crates.io and GitHub, and the packaging scripts fetch
+their tools. `cargo fetch --locked` once, then `cargo build --offline`, builds without the network.
 
 ## FigCraft's names
 
@@ -45,26 +50,10 @@ Pushing to `release` again before publishing rebuilds the same draft and replace
 After the draft is published, the workflow refuses to touch that version again, so bump first.
 
 **Dry runs:** `gh workflow run release.yml --ref <branch> -f version=0.2.0-rc.1` builds every
-unsigned platform (Linux, Flatpak, FreeBSD, Web, the server) on any branch. Only the macOS,
+unsigned platform (Linux, Flatpak, FreeBSD, Web) on any branch. Only the macOS,
 Windows and draft-release jobs declare `environment: release`; off the `release` branch the
 environment refuses them (0 steps) and no release is created. The `version` input is applied with
 `xtask version set` before building, so the binaries report it too.
-
-## The default server
-
-Share ▸ Online uses the server in Preferences, which starts as the public one built into the app
-(`figcraft_engine::live::DEFAULT_SERVER`). Distributions that would rather not ship that default
-set `FIGCRAFT_DEFAULT_SERVER` when building: to their own server's address (`wss://host/`), or to
-nothing for a build with no default, where online sharing stays off until the user enters a
-server (sharing on the local network works either way):
-
-```sh
-FIGCRAFT_DEFAULT_SERVER= cargo build --release -p figcraft          # no default server
-FIGCRAFT_DEFAULT_SERVER=wss://design.example.org/ cargo build --release -p figcraft
-```
-
-The release workflow leaves it unset. The public server's terms are in
-[`online-sharing-terms.md`](online-sharing-terms.md).
 
 ## The default font
 
@@ -88,11 +77,10 @@ faces that are. The release workflow leaves it unset.
 |---|---|---|
 | macOS 11+ (Apple silicon, Intel, and universal) | `figcraft-<v>-macos-<arch>.dmg`, `figcraft-cli-<v>-macos-<arch>.zip` | `macos-15-xlarge` |
 | Windows 10+ x64 / x86 / arm64 | `figcraft-<v>-windows-<arch>.msi`, `figcraft-<v>-windows-<arch>-portable.zip` | `windows-latest` (arm64 cross-compiled) |
-| Linux x86_64 / aarch64 | `figcraft-<v>-linux-<arch>.{AppImage,AppImage.zsync,deb,rpm,tar.gz,flatpak}` | `ubuntu-22.04` / `ubuntu-22.04-arm` (Flatpak: 24.04) |
+| Linux x86_64 / aarch64 | `figcraft-<v>-linux-<arch>.{AppImage,deb,rpm,tar.gz,flatpak}` | `ubuntu-22.04` / `ubuntu-22.04-arm` (Flatpak: 24.04) |
 | Linux riscv64 | `figcraft-<v>-linux-riscv64.tar.gz` (CLI smoke-tested under QEMU; needs glibc ≥ 2.39) | cross-compiled on `ubuntu-24.04` against ports.ubuntu.com riscv64 libraries |
 | FreeBSD 15.1+ x86_64 | `figcraft-<v>-freebsd-x86_64.tar.gz` | FreeBSD 15.1 VM on `ubuntu-latest` |
 | Web | `figcraft-web-<v>.zip` (static site; [`packaging/web/README.md`](../packaging/web/README.md)) | `ubuntu-latest` |
-| Server, Linux x86_64 / aarch64 | `figcraft-server-<v>-linux-<arch>.tar.gz` (the collaboration server; [`server.md`](server.md)) | `ubuntu-22.04` / `ubuntu-22.04-arm` |
 
 For macOS, `<arch>` is `aarch64` for Apple silicon, `x86_64` for Intel, or `universal` during the transition.
 
@@ -102,14 +90,6 @@ is in the workspace: `packaging/env.sh` sets `BINS`/`HAS_CLI` from that, and `pa
 
 `figcraft --version` prints the version and, in CI builds, the commit (`FIGCRAFT_BUILD_SHA`,
 read by `apps/figcraft/build.rs`).
-
-**The collaboration server** (`apps/figcraft-server`, binary `figcraft-server`, see
-[`server.md`](server.md)) is built by the `server` job with `packaging/server/package.sh`: a
-headless binary, so not part of `BINS` (which every desktop package installs) and no installer,
-desktop file or fonts. Its archive holds the binary, the licences, `server.md` and the deployment
-examples from `packaging/server/` (systemd unit, Caddyfile, nginx; the Dockerfile builds from
-the sources). Linux only for now; elsewhere operators build it with
-`cargo build --release -p figcraft-server`.
 
 **Fonts.** Every build job, the web one included (`web-craft-fonts`), checks out
 [craft-fonts](https://github.com/storytold/craft-fonts) at `craft-fonts-ref` (in `release.yml`) and
@@ -161,7 +141,7 @@ packaging/macos/verify.sh --arch aarch64
 hdiutil attach -nobrowse -readonly dist/release/figcraft-*-macos-aarch64.dmg   # inspect, then detach
 ```
 
-Homebrew users install with `brew install --cask figcraft`. The cask lives in the official
+Upstream's Homebrew users (that cask is upstream's app, not this version) install with `brew install --cask figcraft`. The cask lives in the official
 [Homebrew/homebrew-cask](https://github.com/Homebrew/homebrew-cask/blob/HEAD/Casks/f/figcraft.rb)
 repository, not here: it installs the universal DMG on macOS and the AppImage on Linux, and
 Homebrew's autobump opens a `figcraft <version>` pull request there when a stable release is
@@ -191,7 +171,7 @@ Locally on Windows: `dotnet tool install -g wix --version 5.0.2`,
 `ai.storyteller.figcraft.desktop`, hicolor icons 16–512 px, AppStream metainfo, a
 shared-mime-info file for `.figcraft`) and builds every format from it: `.tar.gz`; `.deb` and
 `.rpm` with [nfpm](https://nfpm.goreleaser.com/) (`nfpm.yaml` lists the dlopen'd runtime
-libraries as dependencies); and an `.AppImage` with update information and a `.zsync`, whose
+libraries as dependencies); and an `.AppImage`, whose
 `AppRun` registers the desktop entry and icons on launch so Wayland docks show the right icon
 (`FIGCRAFT_NO_DESKTOP_INTEGRATION=1` opts out; covered by `apprun-test.sh`) and runs the bundled
 `figcraft-cli` for `FigCraft.AppImage cli <args>`.
@@ -248,7 +228,7 @@ adds the repo to the org's Default runner group so `macos-15-xlarge` can pick up
 ## Checks
 
 - `.github/workflows/ci.yml` (PRs and `main`, Linux only): fmt, clippy `-D warnings`, tests,
-  layering, asset attribution, wasm32 check. No macOS in CI (playbook).
+  layering, the [offline check](offline.md#how-it-stays-that-way), asset attribution, wasm32 check. No macOS in CI (playbook).
 - `.github/workflows/packaging-lint.yml` (changes to `packaging/` or workflows): actionlint,
   shellcheck, the AppRun test, a PowerShell parse, the MSI icon check, the FreeBSD dry run, a
   grep for other products' names, xmllint, `desktop-file-validate`, `appstreamcli validate` and

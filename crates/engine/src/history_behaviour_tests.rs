@@ -541,7 +541,7 @@ fn versions_survive_saving() {
 
 #[test]
 fn branches_and_the_version_history() {
-    let mut s = Session::with_document(crate::collab_tests::base());
+    let mut s = Session::with_document(crate::change_tests::base());
     ex(&mut s, "file.saveVersion", json!({"name": "Before branching"}));
     let b = ex(&mut s, "branch.create", json!({"name": "Explore"}));
     let branch = b["id"].as_str().unwrap().to_string();
@@ -579,41 +579,20 @@ fn branches_and_the_version_history() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Live sessions.
+// Comments.
 
 #[test]
-fn comments_and_restores_in_a_live_session() {
-    use crate::collab_live_tests::{Room, frame_and_rect};
-    let mut room = Room::new(crate::collab_tests::base(), 2, 7);
-    let (f, _) = frame_and_rect(room.server.document());
-    let c = ex(room.s(0), "comment.add", json!({"x": 50, "y": 50, "text": "Thoughts?", "author": "Ada", "anchor": true}))["id"].as_u64().unwrap();
-    room.settle();
-    // (person, command, params, derivation)
-    let rows: Vec<(usize, &str, Value, &str)> = vec![
-        (1, "comment.reply", json!({"id": c, "text": "Bigger", "author": "Sam"}), "a reply from someone else reaches everyone"),
-        (1, "comment.react", json!({"id": c, "emoji": "👍", "author": "Sam"}), "so does a reaction"),
-        (0, "comment.resolve", json!({"id": c}), "and resolving"),
-    ];
-    for (who, cmd, p, why) in rows {
-        ex(room.s(who), cmd, p);
-        room.settle();
-        room.check();
-        let mine = room.s(0).doc().unwrap().comment(c).cloned();
-        assert_eq!(mine.as_ref(), room.s(1).doc().unwrap().comment(c), "{why}");
-    }
-    assert_eq!(room.s(1).doc().unwrap().comment(c).unwrap().anchor, Some(f), "the pin is on the same frame for everyone");
-    // A version is the saving person's own (versions aren't shared in a session, by design for now).
-    let v = ex(room.s(0), "file.saveVersion", json!({"name": "Shared?"}));
-    assert!(versions(room.s(1)).is_empty(), "silent here: versions stay with whoever saved them (shared history needs accounts)");
-    ex(room.s(1), "transform.move", json!({"ids": [f], "dx": 40, "dy": 0}));
-    let d = ex(room.s(1), "comment.add", json!({"x": 900, "y": 900, "text": "Later", "author": "Sam"}))["id"].as_u64().unwrap();
-    room.settle();
-    // Restoring in a session changes the design for everyone and keeps everyone's comments.
-    ex(room.s(0), "version.restore", json!({"id": v["id"]}));
-    room.settle();
-    room.check();
-    let doc = room.s(1).doc().unwrap();
-    let x = doc.world_bounds(f).unwrap().x0;
-    assert_eq!(x, 0.0, "the restore reached everyone");
+fn a_restore_keeps_the_comments_made_since() {
+    let mut s = Session::with_document(crate::change_tests::base());
+    let page = s.page().unwrap();
+    let f = s.doc().unwrap().node(page).unwrap().children[0];
+    let c = ex(&mut s, "comment.add", json!({"x": 50, "y": 50, "text": "Thoughts?", "author": "Ada", "anchor": true}))["id"].as_u64().unwrap();
+    assert_eq!(s.doc().unwrap().comment(c).unwrap().anchor, Some(f), "the pin is on the frame");
+    let v = ex(&mut s, "file.saveVersion", json!({"name": "Before"}));
+    ex(&mut s, "transform.move", json!({"ids": [f], "dx": 40, "dy": 0}));
+    let d = ex(&mut s, "comment.add", json!({"x": 900, "y": 900, "text": "Later", "author": "Sam"}))["id"].as_u64().unwrap();
+    ex(&mut s, "version.restore", json!({"id": v["id"]}));
+    let doc = s.doc().unwrap();
+    assert_eq!(doc.world_bounds(f).unwrap().x0, 0.0, "the design went back");
     assert!(doc.comment(c).is_some() && doc.comment(d).is_some(), "comments made since the version are kept");
 }

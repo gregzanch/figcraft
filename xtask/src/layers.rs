@@ -12,7 +12,7 @@ const TABLE: &[(&str, u8)] = &[
     ("layout", 2),
     ("text", 2),
     ("pathops", 2),
-    ("collab", 2),
+    ("merge", 2),
     ("plugin", 2),
     ("render", 3),
     ("format", 3),
@@ -22,14 +22,10 @@ const TABLE: &[(&str, u8)] = &[
     ("engine", 5),
     ("ui-egui", 6),
     ("mcp", 6),
-    // The in-app agent: providers, the tool loop and the bridge to the open window.
-    ("agent", 6),
-    // Live sessions over the network (WebSockets): above the engine, beside the UI.
-    ("collab-net", 6),
 ];
 
-/// Networking crates: only L6 (`collab-net`) may use them.
-const NETWORK: &[&str] = &["tungstenite", "tokio", "tokio-tungstenite", "mio", "socket2"];
+/// Networking crates no layer may depend on (`cargo xtask offline` checks the whole graph).
+const NETWORK: &[&str] = &["tungstenite", "tokio", "tokio-tungstenite", "mio", "socket2", "ureq", "reqwest", "webbrowser"];
 
 pub fn check(root: &std::path::Path) -> bool {
     let out = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
@@ -52,7 +48,7 @@ pub fn check(root: &std::path::Path) -> bool {
                 eprintln!("layers: {name} (L{l}) depends on UI crate {dn}");
                 ok = false;
             }
-            if l < 6 && NETWORK.contains(&dn) {
+            if NETWORK.contains(&dn) {
                 eprintln!("layers: {name} (L{l}) depends on networking crate {dn}");
                 ok = false;
             }
@@ -72,14 +68,6 @@ pub fn check(root: &std::path::Path) -> bool {
 }
 
 fn same_layer_ok(from: &str, to: &str) -> bool {
-    // Within L0: color uses geom types; within L2: text/layout/pathops/collab are independent;
-    // within L6 the MCP server joins live sessions through collab-net.
-    matches!(
-        (from, to),
-        ("figcraft-color", "figcraft-geom")
-            | ("figcraft-render", "figcraft-format")
-            | ("figcraft-mcp", "figcraft-collab-net")
-            | ("figcraft-agent", "figcraft-mcp")
-            | ("figcraft-ui-egui", "figcraft-agent")
-    )
+    // Within L0: color uses geom types; within L2: text/layout/pathops/merge are independent.
+    matches!((from, to), ("figcraft-color", "figcraft-geom") | ("figcraft-render", "figcraft-format"))
 }

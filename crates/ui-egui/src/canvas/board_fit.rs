@@ -17,7 +17,7 @@ const RADIUS: f32 = 9.0;
 /// The button, while one shape with its text cut off is the only layer selected, the Move tool is
 /// on, nothing is being dragged or typed and the file can be edited.
 pub fn show(app: &mut FigApp, ctx: &egui::Context) {
-    if app.session.tool.busy() || app.session.tool.tool != ToolId::Move || app.session.active_read_only().is_some() {
+    if app.session.tool.busy() || app.session.tool.tool != ToolId::Move {
         return;
     }
     let Ok(ds) = app.session.ds() else { return };

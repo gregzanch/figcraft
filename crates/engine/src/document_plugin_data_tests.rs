@@ -1,15 +1,12 @@
 //! Data plugins keep on the document (`document.pluginData`, `document.setPluginData`): written,
 //! read and removed as one undo step each, kept apart per plugin (a plugin reaches only its own,
-//! and a read-only one may only read), saved in the file, synced in a live session, refused on a
+//! and a read-only one may only read), saved in the file, refused on a
 //! read-only document, and bounded.
 
 use serde_json::{Value, json};
 
-use crate::collab_live_tests::Room;
-use crate::collab_tests::base;
+use crate::change_tests::base;
 use crate::components::tests::ex;
-use crate::live::{Access, Event, Role, VIEW_ONLY};
-use crate::live_tests::{info, push, serve_as, session};
 use crate::plugins_tests::{OnRefusal, install, manifest, run_err, script, undo_len};
 use crate::{EngineError, Session};
 
@@ -128,52 +125,29 @@ fn the_data_is_saved_with_the_file_and_opens_again() {
 }
 
 #[test]
-fn the_data_syncs_in_a_live_session_and_undo_takes_back_only_your_own() {
-    let mut room = Room::new(base(), 2, 7);
-    set(room.s(0), A, "k", json!("v")).unwrap();
-    room.settle();
-    room.check();
-    assert_eq!(data(room.s(1), A), json!({"k": "v"}), "the other person reads it");
-    set(room.s(1), "org.test.b", "k", json!("w")).unwrap();
-    room.settle();
-    ex(room.s(0), "edit.undo", json!({}));
-    room.settle();
-    room.check();
-    assert_eq!((data(room.s(1), A), data(room.s(1), "org.test.b")), (json!({}), json!({"k": "w"})));
-}
-
-#[test]
-fn replacing_keys_near_the_limit_in_one_step_syncs() {
-    let mut room = Room::new(base(), 2, 9);
+fn replacing_keys_near_the_limit_in_one_step_fits() {
+    let mut s = Session::with_document(base());
     let big = "x".repeat(figcraft_doc::plugin_store::MAX_PLUGIN_VALUE);
     for k in ["k0", "k1", "k2"] {
-        set(room.s(0), A, k, json!(big)).unwrap();
+        set(&mut s, A, k, json!(big)).unwrap();
     }
-    room.settle();
     // One step frees a key and fills another: the end fits, though adding first wouldn't.
     let w = |k: &str, v: Value| json!({"command": "document.setPluginData", "params": {"plugin": A, "key": k, "value": v}});
     let batch = json!({"commands": [w("k0", Value::Null), w("k1", json!("small")), w("k3", json!(big)), w("k4", json!(big))]});
-    ex(room.s(0), "command.batch", batch);
-    room.settle();
-    room.check();
+    ex(&mut s, "command.batch", batch);
     let keys = |s: &mut Session| data(s, A).as_object().unwrap().keys().cloned().collect::<Vec<_>>();
-    assert_eq!(keys(room.s(1)), ["k1", "k2", "k3", "k4"], "the other person has the whole step");
+    assert_eq!(keys(&mut s), ["k1", "k2", "k3", "k4"], "the whole step");
 }
 
 #[test]
 fn a_read_only_document_refuses_writes_and_still_reads() {
-    let (mut s, script) = session();
-    s.execute("collab.join", &json!({"link": "figcraft://join?host=a:1&file=f&token=t"})).unwrap();
-    let mut doc = figcraft_doc::Document::new("Shared");
-    doc.plugin_data.entry(A.into()).or_default().insert("k".into(), "v".into());
-    let (_server, id, welcome) = serve_as(&doc, Access::View);
-    let mut me = info(Role::Guest, id);
-    me.access = Access::View;
-    push(&script, vec![Event::Welcome { info: me, peers: vec![] }, welcome]);
-    s.live_poll();
+    let mut s = Session::new();
+    set(&mut s, A, "k", json!("v")).unwrap();
+    ex(&mut s, "file.saveVersion", json!({"name": "Shared"}));
+    ex(&mut s, "version.preview", json!({"index": 0}));
     assert_eq!(data(&mut s, A), json!({"k": "v"}));
     match set(&mut s, A, "k", json!("w")) {
-        Err(EngineError::Disabled(_, why)) => assert_eq!(why, VIEW_ONLY),
+        Err(EngineError::Disabled(_, why)) => assert_eq!(why, crate::PREVIEW_READ_ONLY),
         other => panic!("expected a refusal, got {other:?}"),
     }
     assert_eq!(data(&mut s, A), json!({"k": "v"}));

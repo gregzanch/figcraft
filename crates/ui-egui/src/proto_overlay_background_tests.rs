@@ -708,36 +708,6 @@ fn marking_a_comment_read_during_a_held_scrub_survives_undo() {
     assert_eq!(undo_steps(&u), steps);
 }
 
-/// In a live file the receipt goes out apart from the scrub: undo takes back only the opacity, for
-/// the other person in the session too.
-#[test]
-fn a_comment_read_during_a_held_scrub_stays_read_through_live_undo() {
-    let mut s = Session::new();
-    let (_, _, btn) = build(&mut s);
-    s.execute("comment.add", &json!({"x": 0, "y": 0, "text": "Check opacity", "author": "Sam"})).unwrap();
-    let mut peer = crate::live_tests::share_with_peer(&mut s);
-    let mut u = Ui::new(s);
-    settle(&mut u);
-    assert!(u.app.session.ds().is_ok_and(|d| u.app.session.live_doc(d.uid)), "the synced file is in front");
-    u.app.ui.right_tab = crate::RightTab::Prototype;
-    u.app.run("select.set", json!({"ids": [btn]})).unwrap();
-    open_editor(&mut u, btn);
-    // Whether the comment is unread and the overlay's opacity, for each person.
-    let seen = |u: &Ui, peer: &mut Session| {
-        peer.live_poll();
-        [u.app.session.doc().unwrap(), peer.doc().unwrap()].map(|doc| (doc.comments[0].is_unread("You"), background_in(doc, btn).unwrap().a))
-    };
-    assert_eq!(seen(&u, &mut peer), [(true, dim().a); 2]);
-    let (from, scrubbed) = start_scrub(&mut u, btn);
-    crate::control::handle(&mut u.app, &u.ctx, "engine.execute", &json!({"command": "comment.markRead", "params": {"author": "You"}})).unwrap();
-    u.frame(vec![pointer(pos2(from.x + 40.0, from.y), false)]);
-    settle(&mut u);
-    assert_eq!(seen(&u, &mut peer), [(false, scrubbed); 2], "both see the receipt and the scrub");
-    assert!(u.app.session.undo().unwrap());
-    settle(&mut u);
-    assert_eq!(seen(&u, &mut peer), [(false, dim().a); 2], "the opacity is back and the comment stays read for both");
-}
-
 /// A control request that deletes the page a held scrub is on is undone from the page shown
 /// after it, not from an unrelated page.
 #[test]

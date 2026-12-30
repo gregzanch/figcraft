@@ -8,7 +8,7 @@ use figcraft_engine::Session;
 use serde_json::json;
 
 use crate::layers_drag_tests::Ui;
-use crate::live_tests::{flat, texts};
+use crate::test_view::{flat, texts};
 
 fn rect(s: &mut Session, name: &str, x: i32) -> NodeId {
     let v = s.execute("node.create", &json!({"type": "rectangle", "x": x, "y": 0, "width": 40, "height": 20, "name": name})).unwrap();

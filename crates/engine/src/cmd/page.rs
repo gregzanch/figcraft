@@ -203,11 +203,10 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "page.setOpening",
             "Set as opening page",
-            "{id?} (the page the file opens on, for everyone who opens or joins it; the current page when none is named)",
+            "{id?} (the page the file opens on, for everyone who opens it; the current page when none is named)",
             true,
             |s, p| {
-                // A document property (#1817), so it syncs in a live session and undoes; nobody's
-                // own page moves (`page.select` is each viewer's).
+                // A document property (#1817), so it is saved and undoes, unlike `page.select`.
                 let id = page_target(s, "page.setOpening", p)?;
                 if s.doc()?.is_divider(id) {
                     return Err(bad("page.setOpening", "a divider isn't a page to open on"));
@@ -217,11 +216,9 @@ pub fn specs() -> Vec<CommandSpec> {
                     // Already the opening page: nothing changes, so no undo step.
                     return ok();
                 }
-                // In a live session the newly flagged page carries the current page with it, also
-                // when unchanged, so the last of two choices made at once wins (collab's docprops).
                 let doc = s.doc_mut()?;
                 doc.current_page = Some(id);
-                // The flag lives on the page node (so it syncs with the node's kind): one page has it.
+                // The flag lives on the page node (so it is merged with the node's kind): one page has it.
                 for page in doc.pages.clone() {
                     let want = page == id;
                     if is_opening(doc, page) != want

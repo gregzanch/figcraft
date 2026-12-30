@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use crate::home_projects::KindFilter;
 use crate::layers_drag_tests::Ui;
-use crate::live_tests::{flat, has_text, text_center, texts};
+use crate::test_view::{flat, has_text, text_center, texts};
 use crate::{ProjectsNotSaved, Services};
 
 #[derive(Default)]

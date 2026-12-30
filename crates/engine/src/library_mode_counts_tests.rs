@@ -1,6 +1,5 @@
-//! What a file counts of a library's variable modes for the library's analytics: setting a mode
-//! of a library collection on a layer inserts it, as do pasting and duplicating content that sets
-//! it; the layers that set each mode are reported beside the variables, under a key no variable
+//! What a file counts of a library's variable modes: setting a mode of a library collection on a
+//! layer inserts it, as do pasting and duplicating content that sets it, under a key no variable
 //! has. An instance's own modes count as its own; the layers in it and local collections count
 //! nothing.
 
@@ -8,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::Session;
 use crate::components::tests::{ex, idv};
-use crate::library_server::{asset_usage, is_mode_key, mode_key};
+use crate::library_link::mode_key;
 use figcraft_doc::{AssetCount, NodeId, PublishedLibrary};
 
 /// A file whose library publishes a Theme collection (modes Light and Dark) and a Card, and a
@@ -47,12 +46,6 @@ fn inserted(s: &Session, key: &str) -> u32 {
     s.doc().unwrap().libraries.asset_counts.iter().find(|c: &&AssetCount| c.key == key).map_or(0, |c| c.inserted)
 }
 
-/// How many layers `s` reports setting `key`.
-fn layers(s: &Session, lib: &str, key: &str) -> u32 {
-    let usage = asset_usage(s.doc().unwrap(), lib).unwrap();
-    usage.variables.iter().find(|v| v.0 == key).map_or(0, |v| v.1)
-}
-
 #[test]
 fn setting_a_library_mode_counts_once_per_layer_that_takes_it() {
     let (mut s, lib, light, dark) = user();
@@ -73,41 +66,20 @@ fn setting_a_library_mode_counts_once_per_layer_that_takes_it() {
 }
 
 #[test]
-fn layers_setting_each_mode_are_reported_beside_the_variables() {
-    let (mut s, lib, light, dark) = user();
-    let (one, two, three) = (frame(&mut s, 0), frame(&mut s, 100), frame(&mut s, 200));
-    set(&mut s, &lib, "Dark", &[one, two]);
-    set(&mut s, &lib, "Light", &[three]);
-    assert_eq!((layers(&s, &lib, &dark), layers(&s, &lib, &light)), (2, 1));
-    let usage = asset_usage(s.doc().unwrap(), &lib).unwrap();
-    assert!(usage.variables.iter().all(|(k, _)| is_mode_key(k)), "no variable is bound, only modes set: {usage:?}");
-    assert!(usage.variables.iter().all(|(k, _)| k.len() <= 64), "keys fit a server's limit");
-    // The page's own mode is a layer's too; a local collection's mode isn't the library's.
-    set(&mut s, &lib, "Dark", &[]);
-    assert_eq!(layers(&s, &lib, &dark), 3);
-    let mine = ex(&mut s, "variable.createCollection", json!({"name": "Mine"}));
-    ex(&mut s, "variable.addMode", json!({"collection": mine["id"], "name": "Other"}));
-    let before = s.doc().unwrap().libraries.asset_counts.clone();
-    ex(&mut s, "variable.setMode", json!({"ids": [one.0], "collection": mine["id"], "mode": "Other"}));
-    assert_eq!(s.doc().unwrap().libraries.asset_counts, before);
-    assert_eq!(asset_usage(s.doc().unwrap(), &lib).unwrap().variables.len(), 2);
-}
-
-#[test]
 fn duplicating_counts_the_modes_content_sets_and_an_instance_counts_its_own() {
     let (mut s, lib, _, dark) = user();
     let one = frame(&mut s, 0);
     set(&mut s, &lib, "Dark", &[one]);
     ex(&mut s, "select.set", json!({"ids": [one.0]}));
     ex(&mut s, "edit.duplicate", json!({}));
-    assert_eq!((inserted(&s, &dark), layers(&s, &lib, &dark)), (2, 2), "the copy sets it too");
+    assert_eq!(inserted(&s, &dark), 2, "the copy sets it too");
     // A mode set on an instance is its own; the layers in it aren't counted.
     let card = idv(&ex(&mut s, "library.place", json!({"library": lib, "component": "Card", "x": 0, "y": 300})));
     set(&mut s, &lib, "Dark", &[card]);
-    assert_eq!((inserted(&s, &dark), layers(&s, &lib, &dark)), (3, 3));
+    assert_eq!(inserted(&s, &dark), 3);
     ex(&mut s, "select.set", json!({"ids": [card.0]}));
     ex(&mut s, "edit.duplicate", json!({}));
-    assert_eq!((inserted(&s, &dark), layers(&s, &lib, &dark)), (4, 4));
+    assert_eq!(inserted(&s, &dark), 4);
 }
 
 /// A local Panel whose Content frame is a slot, and an instance of it: the instance and its copy
@@ -132,10 +104,10 @@ fn an_instance_placed_in_a_slots_content_counts_on_its_own() {
     let inner = s.doc().unwrap().node(slot).unwrap().children[0];
     assert!(!crate::components::inside_instance(s.doc().unwrap(), inner), "slot content stands alone");
     set(&mut s, &lib, "Dark", &[inner]);
-    assert_eq!((inserted(&s, &dark), layers(&s, &lib, &dark)), (1, 1), "its layer and its insertion both count");
+    assert_eq!(inserted(&s, &dark), 1, "its insertion counts");
     ex(&mut s, "select.set", json!({"ids": [inner.0]}));
     ex(&mut s, "edit.duplicate", json!({}));
-    assert_eq!((inserted(&s, &dark), layers(&s, &lib, &dark)), (2, 2), "a copy of it in the slot counts too");
+    assert_eq!(inserted(&s, &dark), 2, "a copy of it in the slot counts too");
 }
 
 #[test]
@@ -144,7 +116,7 @@ fn a_layer_inside_an_instance_counts_no_insertion() {
     let (_, slot) = panel(&mut s);
     assert!(crate::components::inside_instance(s.doc().unwrap(), slot));
     set(&mut s, &lib, "Dark", &[slot]);
-    assert_eq!((inserted(&s, &dark), layers(&s, &lib, &dark)), (0, 0), "the instance's layers aren't counted");
+    assert_eq!(inserted(&s, &dark), 0, "the instance's layers aren't counted");
     // A duplicate of a layer inside an instance is still inside it, so it counts nothing either.
     let before = s.doc().unwrap().libraries.asset_counts.clone();
     let parent = s.doc().unwrap().node(slot).unwrap().parent.unwrap();
@@ -152,5 +124,4 @@ fn a_layer_inside_an_instance_counts_no_insertion() {
     let copy = crate::components::copy_in_file(doc, slot, parent, None).unwrap();
     crate::library::count_inserted(doc, &[copy]);
     assert_eq!(s.doc().unwrap().libraries.asset_counts, before);
-    assert_eq!(layers(&s, &lib, &dark), 0);
 }

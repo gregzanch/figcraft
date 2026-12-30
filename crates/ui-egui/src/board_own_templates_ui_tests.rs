@@ -7,7 +7,7 @@ use serde_json::json;
 
 use crate::board_picker_tests::{board, click, templates_button};
 use crate::layers_drag_tests::Ui;
-use crate::live_tests::{flat, has_text, text_center};
+use crate::test_view::{flat, has_text, text_center};
 
 fn key(u: &mut Ui, key: Key) {
     u.frame(vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);

@@ -58,7 +58,6 @@ pub fn show(app: &mut FigApp, ctx: &egui::Context) {
     let idle = !app.session.tool.busy()
         && !app.session.tool.dev_mode
         && app.session.tool.tool == ToolId::Move
-        && app.session.active_read_only().is_none()
         && !app.session.doc().is_ok_and(figcraft_engine::board::is_board)
         && app.session.ds().is_ok_and(|ds| ds.text_edit.is_none());
     let pointer = ctx.input(|i| i.pointer.hover_pos()).filter(|p| idle && app.canvas.rect.contains(*p));

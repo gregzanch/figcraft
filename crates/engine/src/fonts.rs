@@ -21,8 +21,6 @@ pub struct Missing {
     pub family: String,
     /// Text layers that use it (0: only a text style or a variable names it).
     pub layers: usize,
-    /// The font store source it can be downloaded from (`Google Fonts`, `Noto`; desktop only).
-    pub source: Option<String>,
     /// The installed or built-in families its text draws in meanwhile, each once, by name: a
     /// close stand-in for a well-known family (SF Pro: Inter), else the default face's. Usually
     /// one; more when the styles it is set in draw in different families (a weight installed as
@@ -33,7 +31,7 @@ pub struct Missing {
 impl Missing {
     /// As `text.missingFonts` and the Missing fonts window's state report it.
     pub fn to_json(&self) -> Value {
-        json!({"family": self.family, "layers": self.layers, "source": self.source, "shownIn": self.shown_in})
+        json!({"family": self.family, "layers": self.layers, "shownIn": self.shown_in})
     }
 }
 
@@ -60,7 +58,7 @@ pub fn missing(doc: &Document) -> Vec<Missing> {
     });
     used.into_values()
         .filter(|(family, ..)| !figcraft_text::has_family(family))
-        .map(|(family, layers, styles)| Missing { source: source(&family), shown_in: shown_in(&family, &styles), family, layers: layers.len() })
+        .map(|(family, layers, styles)| Missing { shown_in: shown_in(&family, &styles), family, layers: layers.len() })
         .collect()
 }
 
@@ -138,7 +136,7 @@ fn each_font(doc: &Document, mut f: impl FnMut(&str, Option<&str>, Option<NodeId
 }
 
 /// What to tell a script that set `family` when no installed or built-in font provides it (#2935):
-/// its text draws in a fallback font, and where to get the font, if the font store has it. `None`
+/// its text draws in a fallback font. `None`
 /// while the installed fonts aren't indexed yet, so an installed family never counts as missing.
 /// Each of `styles` (the styles its text is set in) the fallback draws in a face of another weight
 /// or slant is named too, with that face (#3447).
@@ -147,13 +145,6 @@ pub fn missing_warning(family: &str, styles: &[String]) -> Option<String> {
     if family.is_empty() || figcraft_text::has_family(family) || !figcraft_text::installed_fonts_known() {
         return None;
     }
-    let next = match source(family) {
-        Some(src) if downloads_allowed() => format!("It is on {src}: `font.download {{\"family\": \"{family}\"}}` installs it"),
-        Some(src) => format!(
-            "It is on {src}, but downloading fonts is off: ask the user to allow downloads in Text ▸ Missing fonts, then run `font.download {{\"family\": \"{family}\"}}`"
-        ),
-        None => "No font source has it: install it on this computer, or check the name".to_string(),
-    };
     let lost: String = styles
         .iter()
         .map(|s| s.trim())
@@ -163,7 +154,7 @@ pub fn missing_warning(family: &str, styles: &[String]) -> Option<String> {
             (!face.draws_style(s)).then(|| format!(", in {} ({s} not available)", face.style))
         })
         .collect();
-    Some(format!("{family} isn't installed: its text draws in a fallback font{lost}. {next}"))
+    Some(format!("{family} isn't installed: its text draws in a fallback font{lost}. Install it on this computer, or check the name"))
 }
 
 /// Characters an installed family + style lacks, which draw in another font (#3957).
@@ -427,42 +418,6 @@ fn in_each_mode(vars: &Variables, style: &TextStyle, fonts: &[(String, VariableI
     (pairs.into_iter().collect(), all)
 }
 
-/// A family's download ([`downloads`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Download {
-    /// Bytes downloaded of all its files.
-    Running { done: u64, total: u64 },
-    /// Installed and scanned: the next `font.download` of it fits the open document's text.
-    Installed,
-    /// Why it failed (nothing was installed).
-    Failed(String),
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub use download::{allow_downloads, downloadable, downloads, downloads_allowed, source};
-
-/// The browser keeps its built-in fonts: nothing is downloaded there.
-#[cfg(target_arch = "wasm32")]
-mod no_download {
-    pub fn source(_: &str) -> Option<String> {
-        None
-    }
-    pub fn downloadable(_: &str) -> Vec<String> {
-        Vec::new()
-    }
-    pub fn downloads() -> Vec<(String, super::Download)> {
-        Vec::new()
-    }
-    pub fn downloads_allowed() -> bool {
-        false
-    }
-    pub fn allow_downloads() -> std::result::Result<(), String> {
-        Err("fonts aren't downloaded in the browser".into())
-    }
-}
-#[cfg(target_arch = "wasm32")]
-pub use no_download::{allow_downloads, downloadable, downloads, downloads_allowed, source};
-
 /// Every string value of variable `id` in any mode, following aliases (each variable once).
 fn string_values(vars: &Variables, id: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -620,16 +575,15 @@ pub(crate) fn fitted(doc: &std::sync::Arc<Document>, families: &[String]) -> std
 /// After a stand-in for `families` changed: auto-sizing text in them fits what now draws in every
 /// open document, and in the states their undo and redo go back to (a batch's step among them),
 /// so no tab, undo or redo shows a box measured in the old face. Not an undo step: undo doesn't
-/// bring the old stand-in back. A live document only viewed here is left as its session has it.
+/// bring the old stand-in back.
 fn refit_session(s: &mut Session, families: &[String]) {
-    let read_only: BTreeSet<u64> = s.docs.iter().map(|d| d.uid).filter(|uid| s.live_read_only(*uid).is_some()).collect();
     let mut changed = Vec::new();
     let refit_kept = |doc: &mut std::sync::Arc<Document>| {
         if !stale(doc, None, Some(families)).is_empty() {
             refit(std::sync::Arc::make_mut(doc), None, Some(families));
         }
     };
-    for ds in s.docs.iter_mut().filter(|d| !read_only.contains(&d.uid)) {
+    for ds in &mut s.docs {
         ds.history.undo.iter_mut().chain(ds.history.redo.iter_mut()).for_each(|e| refit_kept(&mut e.doc));
         // A gesture under way previews from the state it began in, and cancelling or ending it
         // goes back to or records that state.
@@ -663,7 +617,7 @@ fn refit_session(s: &mut Session, families: &[String]) {
 /// changed the stand-in has succeeded ([`settle_stand_ins`]).
 fn to_refit(s: &Session, families: &[String]) -> Vec<NodeId> {
     match s.ds() {
-        Ok(ds) if s.live_read_only(ds.uid).is_none() => stale(ds.document_itself(), None, Some(families)),
+        Ok(ds) => stale(ds.document_itself(), None, Some(families)),
         _ => Vec::new(),
     }
 }
@@ -776,15 +730,14 @@ fn clear_stand_in(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({"cleared": families, "refitted": refitted}))
 }
 
-/// The font commands: `text.missingFonts`, `text.refit`, `font.replace`, the stand-in commands, and
-/// on the desktop [`download`]'s.
+/// The font commands: `text.missingFonts`, `text.refit`, `font.replace`, the stand-in
+/// commands.
 pub fn specs() -> Vec<CommandSpec> {
-    #[allow(unused_mut)]
-    let mut list = vec![
+    vec![
         spec!(
             "text.missingFonts",
             "Missing fonts",
-            "{}  fonts the open document names that aren't installed (text layers, styled ranges, text styles, font family variables); the app shows them → {families: [{family, layers, source (the font store source font.download gets it from, or null), shownIn (the families its text draws in meanwhile, in the styles it is set in: a close stand-in such as Inter for SF Pro, else the default face's; usually one, empty with no font)}]}",
+            "{}  fonts the open document names that aren't installed (text layers, styled ranges, text styles, font family variables); the app shows them → {families: [{family, layers, shownIn (the families its text draws in meanwhile, in the styles it is set in: a close stand-in such as Inter for SF Pro, else the default face's; usually one, empty with no font)}]}",
             false,
             missing_fonts
         ),
@@ -830,10 +783,7 @@ pub fn specs() -> Vec<CommandSpec> {
             true,
             clear_stand_in
         ),
-    ];
-    #[cfg(not(target_arch = "wasm32"))]
-    list.extend(download::specs());
-    list
+    ]
 }
 
 /// A synthetic TrueType font named `family`, style `style`: outline-less glyphs for `chars`
@@ -931,8 +881,6 @@ pub fn synthetic_font(family: &str, style: &str, chars: &[char]) -> Vec<u8> {
     font
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub mod download;
 pub mod record;
 pub mod replace;
 pub use record::{FontMatch, UsedFont, record, used};
