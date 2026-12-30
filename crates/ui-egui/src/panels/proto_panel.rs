@@ -141,8 +141,6 @@ fn split_control_scrub(session: &mut Session, ctx: &egui::Context, shown: Shown)
             std::sync::Arc::make_mut(&mut it.doc).comments.clone_from(&ds.doc.comments);
             *after = ds.doc.clone();
             ctx.data_mut(|d| d.insert_temp(ovbg_scrub_id(), scrub));
-            // In a live file the receipts go out now, apart from the scrub's undo step.
-            session.live_sync_gesture_start(session.docs[index].uid);
             return;
         }
     }

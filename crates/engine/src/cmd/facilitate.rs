@@ -1,7 +1,7 @@
-//! Running a session on a board: a countdown everyone sees and votes on objects.
+//! Running a session on a board: a countdown and votes on objects.
 //!
-//! Both live in the document ([`figcraft_doc::facilitation`]) so they reach everyone in a live
-//! session, and neither is an undo step: undoing an edit leaves the timer and the vote as they are.
+//! Both live in the document ([`figcraft_doc::facilitation`]) so they are saved with it,
+//! and neither is an undo step: undoing an edit leaves the timer and the vote as they are.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -31,7 +31,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "board.timer",
             "Timer",
-            "{action: start|pause|resume|add|stop, minutes? (start: default 5; add: default 1; up to 1440)} → the timer's state (as board.timerState)  one countdown per board, the same for everyone in a live session",
+            "{action: start|pause|resume|add|stop, minutes? (start: default 5; add: default 1; up to 1440)} → the timer's state (as board.timerState)  one countdown per board, kept in the file",
             false,
             timer_cmd
         ),
@@ -55,7 +55,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "board.voteResults",
             "Voting results",
-            "{voter?} → {state: off|running|ended, votesPerPerson, on, by, prompt (null: none), left (your votes left), mine [{id, votes}], voters, results? [{id, name, votes, rank, voters: [{voter, name (null: someone who left the live session), votes}]}] (once ended, most votes first, with who voted for each), sessions [{index (in the kept results, 0 the oldest; null for one not kept), onBoard, ended (ms since 1970), votesPerPerson, on, by, prompt, results}] (every ended vote's results, newest first)}",
+            "{voter?} → {state: off|running|ended, votesPerPerson, on, by, prompt (null: none), left (your votes left), mine [{id, votes}], voters, results? [{id, name, votes, rank, voters: [{voter, name (null: the file doesn't have it), votes}]}] (once ended, most votes first, with who voted for each), sessions [{index (in the kept results, 0 the oldest; null for one not kept), onBoard, ended (ms since 1970), votesPerPerson, on, by, prompt, results}] (every ended vote's results, newest first)}",
             false,
             |s, p| {
                 require(s, "board.voteResults")?;
@@ -147,19 +147,14 @@ fn timer_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(timer_json(t, now))
 }
 
-/// Who votes: `voter` from the params, else you as the live session knows you (your client id
-/// there, so two people of the same name vote apart), else your name.
+/// Who votes: `voter` from the params, else your name.
 pub fn voter(s: &Session, p: &Value) -> String {
     if let Some(v) = string(p, "voter").map(|v| v.trim().chars().filter(|c| !c.is_control()).take(MAX_VOTER).collect::<String>())
         && !v.is_empty()
     {
         return v;
     }
-    let live = s.ds().ok().filter(|ds| s.live_doc(ds.uid)).and_then(|ds| s.live_of(ds.uid).info.as_ref());
-    match live {
-        Some(info) => format!("peer {}", info.me),
-        None => crate::cmd::comment::user_name(s),
-    }
+    crate::cmd::comment::user_name(s)
 }
 
 fn running<'a>(cmd: &str, doc: &'a Document) -> Result<&'a Vote> {
@@ -192,16 +187,15 @@ fn vote_cmd(s: &mut Session, p: &Value) -> Result<Value> {
     vote_json(s, &who)
 }
 
-/// `board.vote {action: end}`: everyone's votes show, and the results are kept in the file with
-/// the names the voters go by now (the last [`VOTE_HISTORY_MAX`] votes').
+/// `board.vote {action: end}`: everyone's votes show, and the results are kept in the file (the
+/// last [`VOTE_HISTORY_MAX`] votes').
 fn end_vote(s: &mut Session, cmd: &str) -> Result<()> {
     running(cmd, s.doc()?)?;
-    let names = s.doc()?.votes.keys().filter_map(|k| voter_name(s, k).filter(|n| n != k).map(|n| (k.clone(), n))).collect();
     let ended = now_ms();
     let doc = s.doc_mut()?;
     if let Some(v) = doc.vote.as_mut() {
         v.ended = true;
-        doc.vote_history.push(VoteRecord { vote: v.clone(), ballots: doc.votes.clone(), names, ended });
+        doc.vote_history.push(VoteRecord { vote: v.clone(), ballots: doc.votes.clone(), names: BTreeMap::new(), ended });
         let extra = doc.vote_history.len().saturating_sub(VOTE_HISTORY_MAX);
         doc.vote_history.drain(..extra);
     }
@@ -342,8 +336,8 @@ pub struct ResultRow {
     /// The sticky's text or the layer's name ([`object_name`]).
     pub name: String,
     pub votes: u32,
-    /// Who voted for it: their key, the name they go by (`None`: someone who left a live session
-    /// before the vote ended) and their votes on it.
+    /// Who voted for it: their key, the name they go by (`None`: the file doesn't have
+    /// it) and their votes on it.
     pub voters: Vec<(String, Option<String>, u32)>,
 }
 
@@ -359,10 +353,10 @@ pub struct VoteSession {
     pub rows: Vec<ResultRow>,
 }
 
-/// `ballots`' results under `vote`, most votes first; voters named from `names` (as they were
-/// when it ended), else as the session knows them now ([`voter_name`]).
-fn result_rows(s: &Session, doc: &Document, vote: &Vote, ballots: &Ballots, names: &BTreeMap<String, String>) -> Vec<ResultRow> {
-    let name = |key: &str| names.get(key).cloned().or_else(|| voter_name(s, key));
+/// `ballots`' results under `vote`, most votes first; voters named from `names` when the file
+/// has them. A key an earlier version's shared vote left ("peer 3") has no name of its own.
+fn result_rows(doc: &Document, vote: &Vote, ballots: &Ballots, names: &BTreeMap<String, String>) -> Vec<ResultRow> {
+    let name = |key: &str| names.get(key).cloned().or_else(|| (!key.starts_with("peer ")).then(|| key.to_string()));
     ranked(doc, vote, ballots)
         .into_iter()
         .map(|(rank, id, votes)| {
@@ -385,29 +379,17 @@ pub fn sessions(s: &Session) -> Result<Vec<VoteSession>> {
             on_board: on_board(doc, r),
             ended: r.ended,
             vote: r.vote.clone(),
-            rows: result_rows(s, doc, &r.vote, &r.ballots, &r.names),
+            rows: result_rows(doc, &r.vote, &r.ballots, &r.names),
         })
         .collect();
     if let Some(vote) = doc.vote.as_ref().filter(|v| v.ended)
         && !out.iter().any(|x| x.on_board)
     {
-        let rows = result_rows(s, doc, vote, &doc.votes, &BTreeMap::new());
+        let rows = result_rows(doc, vote, &doc.votes, &BTreeMap::new());
         out.push(VoteSession { index: None, on_board: true, ended: 0, vote: vote.clone(), rows });
     }
     out.reverse();
     Ok(out)
-}
-
-/// The name voter `key` goes by: in a live session a client id's ("peer 3") is the person's
-/// name there (yours or another's); `None` for one who isn't in the session any more. Any other
-/// key is a name already (yours offline, or a `voter` given to `board.vote`).
-pub fn voter_name(s: &Session, key: &str) -> Option<String> {
-    let Some(client) = key.strip_prefix("peer ").and_then(|n| n.parse::<u32>().ok()) else { return Some(key.to_string()) };
-    let live = s.ds().ok().filter(|ds| s.live_doc(ds.uid)).map(|ds| s.live_of(ds.uid))?;
-    match &live.info {
-        Some(info) if info.me == client => Some(info.name.clone()),
-        _ => live.peers.get(&client).map(|p| p.name.clone()),
-    }
 }
 
 fn scope_json(scope: &VoteScope) -> Value {

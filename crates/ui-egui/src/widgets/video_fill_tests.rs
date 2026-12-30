@@ -15,7 +15,7 @@ use serde_json::json;
 
 use super::{canvas_doc, clock_text};
 use crate::layers_drag_tests::Ui;
-use crate::live_tests::{flat, has_text, texts};
+use crate::test_view::{flat, has_text, texts};
 use crate::widgets::colorpicker::{PickerTarget, window_id};
 
 /// A rectangle filled with a 3-second video that gets brighter frame by frame, selected, with

@@ -22,7 +22,6 @@ pub mod selection_colors;
 pub mod shapes_panel;
 pub mod shortcuts_panel;
 pub mod typography;
-pub mod usage_chart;
 pub mod variable_ui;
 pub mod vector_panel;
 pub mod versions;

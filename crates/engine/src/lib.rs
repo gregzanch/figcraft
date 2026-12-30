@@ -36,8 +36,8 @@ pub mod watchface_preview;
 pub use assets::components;
 pub use assets::library;
 pub use assets::library_builtin;
+pub use assets::library_link;
 pub use assets::library_relink;
-pub use assets::library_server;
 pub use assets::library_swap;
 pub use assets::playground;
 pub use assets::style_vars;
@@ -90,9 +90,7 @@ pub use dev::responsive;
 pub use dev::tailwind;
 pub use dev::uno_export;
 pub use dev::visual_compare;
-pub use extensions::plugin_directory;
 pub(crate) use extensions::plugin_store;
-pub(crate) use extensions::plugin_team;
 pub use extensions::plugins;
 pub use extensions::widgets;
 pub use selection::rename;
@@ -100,19 +98,12 @@ pub use selection::selection_colors;
 pub use selection::selection_reorder;
 pub use selection::selection_spacing;
 pub use selection::tidy;
-pub use sharing::agent;
-pub use sharing::background;
 pub use sharing::branches;
-pub use sharing::collab;
-pub use sharing::invite_links;
-pub use sharing::live;
-pub use sharing::online;
-pub use sharing::team;
 
 pub use batch::{BatchScope, BatchStep};
 pub use cmd::{CommandSpec, all_commands, find_command};
-pub use figcraft_collab;
 pub use figcraft_doc as doc;
+pub use figcraft_merge;
 pub use figcraft_svg::{looks_like_svg, svg_input_byte_limit};
 pub use tools::{PointerEvent, PointerKind, ToolId};
 
@@ -139,8 +130,8 @@ pub use doc_state::{
 pub use error::{EngineError, MESSAGES, Refusal, Result, bad};
 pub use file_views::{FileView, MAX_FILE_VIEWS, PageView};
 pub use prefs::{
-    ACCENT_PRESETS, AgentSettings, Clipboard, DEFAULT_ACCENT, DefaultProps, MAX_RECENT_ACTIONS, Prefs, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_SIZES,
-    UiRequest, WhenAppClosed, agents_consent, clamp_ui_scale, parse_accent,
+    ACCENT_PRESETS, Clipboard, DEFAULT_ACCENT, DefaultProps, MAX_RECENT_ACTIONS, Prefs, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_SIZES, UiRequest,
+    clamp_ui_scale, parse_accent,
 };
 pub use session::Forward;
 pub use view_state::ViewState;
@@ -198,14 +189,9 @@ pub struct Session {
     pub libraries: library::Cache,
     /// Plugin modules loaded in this session and the last plugin run.
     pub plugins: plugins::Runtime,
-    /// The live sessions (collaboration), one per document at most: status, peers, presence.
-    /// [`Session::live`] is the active document's.
-    pub live: live::Lives,
-    /// Commands the UI runs without waiting on a server ([`Session::start_background`]).
-    pub background: background::Background,
     /// The home screen's folders and favourites (`projects.*`); files opened or saved join it.
     pub projects: projects::Projects,
-    /// Session restore: the last run's session while it is on offer, online files on their way.
+    /// Session restore: the last run's session while it is on offer.
     pub restore: restore::State,
     /// The tab bar's groups of tabs (`tabGroup.*`).
     pub tab_groups: tab_groups::TabGroups,
@@ -219,22 +205,9 @@ pub struct Session {
     /// The AI agent the running command is for ([`Session::execute_as`]), as comments are signed
     /// (`"Claude (agent)"`); `None` for the user.
     pub agent: Option<String>,
-    /// Where an attached AI agent last worked ([`Session::agent_presence_at`]): display only.
-    pub agent_presence: Option<agent::AgentPresence>,
-    /// Whether the window's Agent tab has a model to send to, set by the app each frame
-    /// (`object.renameFromContent` asks it); headless sessions leave it at `None`.
-    pub agent_model: agent::AgentModel,
-    /// Whether the window is waiting for the model's drawing for a `vector.generate`, set by the
-    /// app each frame; one is drawn at a time.
-    pub vector_generating: bool,
-    /// A call is acting on a file brought forward from behind the tab in front
-    /// ([`Session::bring_forward`]); the user's tab comes back when it ends.
-    pub(crate) behind_front: bool,
     /// The instance "Go to main component" came from, while the main it went to is still the
     /// selection there (`component.returnToInstance`).
     pub(crate) return_point: Option<cmd::component::ReturnPoint>,
-    /// The view follows that agent (`agent.follow`, [`Session::agent_following`]).
-    pub(crate) agent_follow: Option<agent::AgentFollow>,
 }
 
 impl Default for Session {
@@ -245,8 +218,6 @@ impl Default for Session {
 
 #[cfg(test)]
 mod a11y_keys_tests;
-#[cfg(test)]
-mod agent_presence_tests;
 #[cfg(test)]
 mod al_behaviour_tests;
 #[cfg(test)]
@@ -384,8 +355,6 @@ mod booleans_tests;
 #[cfg(test)]
 mod bound_alpha_tests;
 #[cfg(test)]
-mod branch_live_tests;
-#[cfg(test)]
 mod branch_tests;
 #[cfg(test)]
 mod branch_versions_tests;
@@ -394,21 +363,13 @@ mod brush_tests;
 #[cfg(test)]
 mod canvas_fixes_tests;
 #[cfg(test)]
+mod change_tests;
+#[cfg(test)]
 mod code_connect_raw_tests;
 #[cfg(test)]
 pub(crate) mod code_connect_tests;
 #[cfg(test)]
-mod collab_ids_tests;
-#[cfg(test)]
-mod collab_live_tests;
-#[cfg(test)]
-mod collab_tests;
-#[cfg(test)]
-mod collab_undo_tests;
-#[cfg(test)]
 mod comment_agent_tests;
-#[cfg(test)]
-mod comment_link_tests;
 #[cfg(test)]
 mod comment_mentions_tests;
 #[cfg(test)]
@@ -592,11 +553,7 @@ mod instance_resizing_tests;
 #[cfg(test)]
 mod interaction_rollback_tests;
 #[cfg(test)]
-mod invite_links_tests;
-#[cfg(test)]
 mod jam_open_tests;
-#[cfg(test)]
-mod join_bench_tests;
 #[cfg(test)]
 mod jpg_export_tests;
 #[cfg(test)]
@@ -611,8 +568,6 @@ mod layout_sweep_tests;
 mod lazy_image_save_tests;
 #[cfg(test)]
 mod library_asset_counts_tests;
-#[cfg(test)]
-mod library_beacon_tests;
 #[cfg(test)]
 mod library_builtin_tests;
 #[cfg(test)]
@@ -633,28 +588,6 @@ mod library_style_hops_tests;
 mod library_variables_tests;
 #[cfg(test)]
 mod line_endings_tests;
-#[cfg(test)]
-mod live_access_tests;
-#[cfg(test)]
-mod live_docs_tests;
-#[cfg(test)]
-mod live_follow_resize_tests;
-#[cfg(test)]
-mod live_layer_link_tests;
-#[cfg(test)]
-mod live_library_tests;
-#[cfg(test)]
-mod live_opening_page_tests;
-#[cfg(test)]
-mod live_peer_cap_tests;
-#[cfg(test)]
-mod live_share_tests;
-#[cfg(test)]
-mod live_signal_tests;
-#[cfg(test)]
-mod live_tests;
-#[cfg(test)]
-mod live_upload_tests;
 #[cfg(test)]
 mod lock_behaviour_tests;
 #[cfg(test)]
@@ -700,7 +633,7 @@ mod node_set_refusals_tests;
 #[cfg(test)]
 mod normalize_guard_tests;
 #[cfg(test)]
-mod online_tests;
+mod offline_tests;
 #[cfg(test)]
 mod open_issues_tests;
 #[cfg(test)]
@@ -768,17 +701,11 @@ mod plugin_clock_tests;
 #[cfg(test)]
 mod plugin_data_tests;
 #[cfg(test)]
-mod plugin_directory_tests;
-#[cfg(test)]
 mod plugin_icon_tests;
 #[cfg(test)]
 mod plugin_libraries_tests;
 #[cfg(test)]
-mod plugin_network_tests;
-#[cfg(test)]
 mod plugin_panels_tests;
-#[cfg(test)]
-mod plugin_team_libraries_tests;
 #[cfg(test)]
 pub(crate) mod plugins_tests;
 #[cfg(test)]
@@ -859,10 +786,6 @@ mod select_area_tests;
 mod selection_behaviour_tests;
 #[cfg(test)]
 mod selection_depth_tests;
-#[cfg(test)]
-mod server_files_tests;
-#[cfg(test)]
-mod server_kept_tests;
 #[cfg(test)]
 mod shape_handles_tests;
 #[cfg(test)]

@@ -243,7 +243,7 @@ fn hovering_a_variant_value_outlines_the_variants_with_it() {
     let line = texts.iter().find(|(t, _)| t == "Small, Large").map(|(_, r)| *r).expect("Size's values line");
     // Layer order: Small/Default, Large/Default, Small/Hover.
     let [small, large, small_hover] = u.app.session.doc().unwrap().node(set).unwrap().children[..] else { panic!("three variants") };
-    let hover = |u: &mut Ui, x: f32| crate::live_tests::flat(&u.frame_output(vec![Event::PointerMoved(Pos2::new(x, line.center().y))]).shapes);
+    let hover = |u: &mut Ui, x: f32| crate::test_view::flat(&u.frame_output(vec![Event::PointerMoved(Pos2::new(x, line.center().y))]).shapes);
     let shapes = hover(&mut u, line.min.x + 4.0);
     assert_eq!(u.app.ui.variant_preview, [small, small_hover]);
     assert!(outlined(&u, &shapes, small) && outlined(&u, &shapes, small_hover), "the Small variants are outlined");

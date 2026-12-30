@@ -1,8 +1,8 @@
 //! Boards: files for thinking together, with sticky notes, shapes with text, connectors, ink and
 //! stamps. Board objects are ordinary layers with a [`BoardItem`] on them; [`settle_text`] and
 //! [`settle_routes`] keep what follows from it (a sticky's text size, a shape's text room,
-//! connectors' routes and their labels) up to date in the normalize pass, so local edits, undo and
-//! live-session edits from others all end in the same geometry.
+//! connectors' routes and their labels) up to date in the normalize pass, so edits, undo and
+//! branch merges all end in the same geometry.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -48,7 +48,6 @@ use connectors::{connector_cmd, reattach};
 pub use derived::{cuts_text, route};
 pub(crate) use derived::{refit_after_layout, settle_routes, settle_stamps, settle_text, shape_widths};
 pub use emote::{EMOTE_GAP, EMOTE_SECS, Emote, EmoteBurst};
-pub(crate) use emote::{record as record_emote, session_emote_cmd};
 pub(crate) use figcraft_doc::stamp_target;
 pub(crate) use ink_shape::{InkHold, preview_points};
 pub use link::web_address;
@@ -417,21 +416,14 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "board.link",
             "Link card",
-            "{url (one http or https address), x?, y? (its top-left in the parent; default centred in the view), parent?} → {id, url}  a card naming the page by its address and site; board.linkPreview fills in its title and picture",
+            "{url (one http or https address), x?, y? (its top-left in the parent; default centred in the view), parent?} → {id, url}  a card naming the page by its address and site",
             true,
             link::link_cmd
         ),
         spec!(
-            "board.linkPreview",
-            "Link preview",
-            "{id? (a link card; default the selection)} → {id, title, description, site, picture}  reads the page (desktop app only; a few seconds at most) and shows its title, one-line description, site and picture on the card (run again, it refreshes them); without the network it fails and the card stays as it was",
-            true,
-            link::preview_cmd
-        ),
-        spec!(
             "board.openLink",
-            "Open link",
-            "{id? (a link card; default the selection)} → {id, url}  opens the card's page in the browser",
+            "Copy link address",
+            "{id? (a link card; default the selection)} → {id, url}  the window copies the card's address (nothing is opened)",
             false,
             link::open_cmd
         ),
@@ -475,7 +467,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "board.people",
             "People to mention",
-            "{} → {people (the people of the live session, everyone in the comments and every name already @mentioned in comments or board text, once each in any case), you}  the names typing @ in board text offers",
+            "{} → {people (everyone in the comments and every name already @mentioned in comments or board text, once each in any case), you}  the names typing @ in board text offers",
             false,
             mention::people_cmd
         ),
@@ -496,7 +488,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "board.emote",
             "Emote",
-            "{kind: heart|thumbsUp|laugh|fire|clap, x, y (on the page)} → {kind, x, y, shared (others in the live session see it too), played (false within 0.15 s of your last one: nothing plays), retryIn? (then: seconds until one would)}  a reaction that floats up and fades at the point for about a second and a half; not in the file and not an undo step",
+            "{kind: heart|thumbsUp|laugh|fire|clap, x, y (on the page)} → {kind, x, y, played (false within 0.15 s of your last one: nothing plays), retryIn? (then: seconds until one would)}  a reaction that floats up and fades at the point for about a second and a half; not in the file and not an undo step",
             false,
             emote::emote_cmd
         ),
@@ -775,11 +767,14 @@ fn line_shade(c: Color) -> Color {
     if palette { Color::new(c.r * 0.55, c.g * 0.55, c.b * 0.55, c.a) } else { c }
 }
 
-/// Your name on what you make: the name from Preferences, else the one a live session gave you
-/// (none for the default name outside a session).
+/// Your name on what you make: the name from Preferences, empty for the default one.
 pub(crate) fn author(s: &Session) -> String {
-    let name = crate::live::display_name(&s.prefs);
-    if name.is_empty() { s.live().info.as_ref().map(|i| i.name.clone()).unwrap_or_default() } else { name }
+    let name = s.prefs.user_name.trim();
+    if name == crate::cmd::comment::DEFAULT_AUTHOR {
+        String::new()
+    } else {
+        name.chars().filter(|c| !c.is_control()).take(crate::cmd::view::MAX_USER_NAME).collect()
+    }
 }
 
 /// The parent a command places into, and that parent's page-to-local transform.

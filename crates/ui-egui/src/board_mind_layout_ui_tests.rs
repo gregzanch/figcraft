@@ -5,7 +5,7 @@ use figcraft_engine::board::{MindSides, mind_sides};
 use serde_json::json;
 
 use crate::board_ui_tests::{board, click, mind_map, select};
-use crate::live_tests::{flat, has_text, text_center};
+use crate::test_view::{flat, has_text, text_center};
 
 #[test]
 fn a_selected_mind_map_node_has_a_layout_menu_that_turns_its_map() {

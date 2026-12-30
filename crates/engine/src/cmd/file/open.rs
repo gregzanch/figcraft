@@ -139,9 +139,6 @@ pub(crate) fn open(s: &mut Session, p: &Value) -> Result<Value> {
                 "the open copy has unsaved changes: save them, or Revert to saved to drop them".into(),
             ));
         }
-        if s.live().doc_uid.is_some() {
-            return Err(EngineError::Disabled("file.open".into(), "leave the live session before reading the file again".into()));
-        }
         revert(s)?;
         return Ok(json!({"index": i, "reloaded": true}));
     }
@@ -254,7 +251,6 @@ pub(super) fn refresh(s: &mut Session, p: &Value) -> Result<Value> {
             || ds.text_edit.is_some()
             || ds.text_preview.is_some()
             || ds.preview.is_some()
-            || s.live_of(ds.uid).doc_uid.is_some()
             || s.docs.iter().any(|b| b.branch_of.as_ref().is_some_and(|(uid, _)| *uid == ds.uid))
         {
             // Keep the warning's identity while busy, but never leave an expired deadline that

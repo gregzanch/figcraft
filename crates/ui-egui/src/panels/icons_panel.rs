@@ -1,8 +1,7 @@
-//! The Icons tab (#1300). The downloaded icon libraries' icons show as tiles, searched by name
-//! and shown in one variant. A click places the icon in the middle of the view, at the size and in
-//! the colour set above the tiles (`icons.insert`). A library that isn't downloaded yet offers
-//! Download. That click is the user's own action, so it also allows downloading icon libraries;
-//! agents can't turn that on. Desktop only.
+//! The Icons tab (#1300). The icons of the libraries in the icons folder show as tiles, searched by
+//! name and shown in one variant. A click places the icon in the middle of the view, at the size and
+//! in the colour set above the tiles (`icons.insert`). FigCraft downloads none: with no library
+//! there, the tab says which folder to put one in. Desktop only.
 //!
 //! Find by drawing (#3161) opens an area to sketch an icon's shape in with the pointer; while it
 //! holds a drawing, the tiles are the icons most like it first (`icons::sketch`, as
@@ -15,7 +14,6 @@ use std::sync::Arc;
 
 use egui::{Align2, Color32, CornerRadius, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use figcraft_color::{Color, Paint};
-use figcraft_engine::fonts::Download;
 use figcraft_engine::icons::sketch::SketchError;
 use figcraft_engine::icons::{self, LIBRARIES, Library};
 use serde_json::json;
@@ -97,11 +95,10 @@ fn sketch_key(lib: &'static str, c: &Choice) -> SketchKey {
 pub fn show(app: &mut FigApp, ui: &mut Ui) {
     let t = Tokens::get(ui.ctx());
     let installed: Vec<&'static Library> = LIBRARIES.iter().filter(|l| icons::installed(l)).collect();
-    offer_downloads(app, ui, &installed);
     let choice_id = Id::unique("icons_choice");
     let mut c: Choice = ui.data(|d| d.get_temp(choice_id)).unwrap_or_default();
     let Some(lib) = installed.iter().find(|l| l.id == c.library).or(installed.first()).copied() else {
-        widgets::note(ui, tr("Download an icon library to search its icons and place them in your design."), t.text_secondary);
+        no_libraries(ui, &t);
         return;
     };
     c.library = lib.id;
@@ -130,45 +127,19 @@ pub fn show(app: &mut FigApp, ui: &mut Ui) {
     ui.data_mut(|d| d.insert_temp(choice_id, c));
 }
 
-/// A row with Download (or its progress) for each library not downloaded yet.
-fn offer_downloads(app: &mut FigApp, ui: &mut Ui, installed: &[&Library]) {
-    let t = Tokens::get(ui.ctx());
-    let missing: Vec<&'static Library> = LIBRARIES.iter().filter(|l| !installed.iter().any(|i| i.id == l.id)).collect();
-    if missing.is_empty() {
-        return;
-    }
-    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(PAD as i8, 4)).show(ui, |ui| {
-        for lib in missing {
-            let state = icons::download_state(lib);
-            let label = trf("{name} ({licence})", &[("name", &lib.name), ("licence", &lib.licence)]);
-            ui.horizontal(|ui| {
-                widgets::label(ui, &label, t.text);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| match &state {
-                    Some(Download::Running { done, total }) => {
-                        let percent = (done * 100).checked_div(*total).unwrap_or(0).to_string();
-                        widgets::label(ui, &trf("Downloading… {percent}%", &[("percent", &percent)]), t.text_secondary);
-                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
-                    }
-                    _ => {
-                        let again = matches!(state, Some(Download::Failed(_)));
-                        if widgets::button(ui, if again { tr("Try again") } else { tr("Download") }, false, true).clicked() {
-                            match icons::allow_downloads() {
-                                Ok(()) => {
-                                    app.run("icons.download", json!({"library": lib.id}));
-                                }
-                                Err(e) => app.session.message = Some(e),
-                            }
-                        }
-                    }
-                });
-            });
-            if let Some(Download::Failed(error)) = &state {
-                widgets::label(ui, error, t.danger);
-            }
-        }
-        widgets::label(ui, tr("Each library downloads once from the npm registry and stays on this computer."), t.text_secondary);
-    });
-    widgets::separator(ui);
+/// What the tab says while the icons folder holds no library: where to put one, and which.
+fn no_libraries(ui: &mut Ui, t: &Tokens) {
+    let Some(dir) = icons::dir() else { return };
+    let folders: Vec<&str> = LIBRARIES.iter().map(|l| l.id).collect();
+    let folder = dir.display().to_string();
+    widgets::note(
+        ui,
+        &trf(
+            "FigCraft doesn't download icon libraries. To use one, put its SVG files in {folder}, in a folder named {names}, with a folder for each variant (regular first).",
+            &[("folder", &folder), ("names", &folders.join(", "))],
+        ),
+        t.text_secondary,
+    );
 }
 
 fn variant_label(v: &str) -> &'static str {

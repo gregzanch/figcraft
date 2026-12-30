@@ -452,7 +452,7 @@ fn spacing_handles_shrink_with_the_zoom_and_hide_between_small_layers() {
         // Hover the selection away from any gap, so the handles show without being hot.
         let corner = u.app.to_screen(101., 101.);
         let output = u.frame_output(vec![Event::PointerMoved(corner)]);
-        let bars: Vec<(bool, f32)> = crate::live_tests::flat(&output.shapes)
+        let bars: Vec<(bool, f32)> = crate::test_view::flat(&output.shapes)
             .iter()
             .filter_map(|s| match s {
                 egui::Shape::LineSegment { points: [a, b], stroke } if stroke.color == crate::handles::PINK => Some((a.x == b.x, a.distance(*b))),
@@ -484,7 +484,7 @@ fn spacing_handles_shrink_with_the_zoom_and_hide_between_small_layers() {
 
 /// The pink handle bars drawn this frame, by their centres on screen.
 fn bars(output: &egui::FullOutput) -> Vec<Pos2> {
-    crate::live_tests::flat(&output.shapes)
+    crate::test_view::flat(&output.shapes)
         .iter()
         .filter_map(|s| match s {
             egui::Shape::LineSegment { points: [a, b], stroke } if stroke.color == crate::handles::PINK => Some(a.lerp(*b, 0.5)),
@@ -550,7 +550,7 @@ fn a_wide_layer_above_a_row_has_a_handle_over_each_layer() {
 
 /// The texts drawn this frame within 40 points of `near` (a handle's label beside it).
 fn labels(output: &egui::FullOutput, near: Pos2) -> Vec<String> {
-    crate::live_tests::flat(&output.shapes)
+    crate::test_view::flat(&output.shapes)
         .iter()
         .filter_map(|s| match s {
             egui::Shape::Text(t) if egui::Rect::from_min_size(t.pos, t.galley.size()).center().distance(near) < 40. => {
@@ -593,7 +593,7 @@ fn a_drag_on_a_mixed_gap_changes_only_that_gap() {
     let p = u.app.to_screen(165., 130.);
     let output = u.frame_output(vec![Event::PointerMoved(p)]);
     assert_eq!(output.platform_output.cursor_icon, egui::CursorIcon::ResizeHorizontal);
-    let labels: Vec<String> = crate::live_tests::flat(&output.shapes)
+    let labels: Vec<String> = crate::test_view::flat(&output.shapes)
         .iter()
         .filter_map(|s| match s {
             egui::Shape::Text(t) => Some(t.galley.text().trim().to_owned()),
@@ -627,7 +627,7 @@ fn a_handle_beside_a_narrow_cell_shows_and_drags_its_own_gap() {
     let p = u.app.to_screen(150., 230.);
     let output = u.frame_output(vec![Event::PointerMoved(p)]);
     assert_eq!(output.platform_output.cursor_icon, egui::CursorIcon::ResizeHorizontal, "the handle sits in the cells' gap");
-    let labels: Vec<String> = crate::live_tests::flat(&output.shapes)
+    let labels: Vec<String> = crate::test_view::flat(&output.shapes)
         .iter()
         .filter_map(|s| match s {
             egui::Shape::Text(t) => Some(t.galley.text().trim().to_owned()),

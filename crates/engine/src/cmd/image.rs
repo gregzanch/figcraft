@@ -618,11 +618,10 @@ pub(crate) fn forget_own_writes(ds: &mut crate::doc_state::DocState) {
 }
 
 fn sync_edits(s: &mut Session, _: &Value) -> Result<Value> {
-    // A gesture, text edit or shown version owns the canvas now, or the document is read-only:
+    // A gesture, text edit or shown version owns the canvas now:
     // a call after that ends picks the save up.
-    let read_only = s.live_read_only(s.ds()?.uid).is_some();
     let ds = s.ds_mut()?;
-    if ds.interaction.is_some() || ds.text_edit.is_some() || ds.preview.is_some() || read_only {
+    if ds.interaction.is_some() || ds.text_edit.is_some() || ds.preview.is_some() {
         return Ok(json!({"updated": [], "errors": [], "busy": true}));
     }
     let edits = std::mem::take(&mut ds.image_edits);

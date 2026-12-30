@@ -35,18 +35,8 @@ fn usage_error(args: &[&str]) -> String {
     got.err
 }
 
-const SUBCOMMANDS: [&[&str]; 10] = [
-    &["info"],
-    &["export"],
-    &["convert"],
-    &["render"],
-    &["run"],
-    &["commands"],
-    &["mcp"],
-    &["plugin", "publish"],
-    &["connect", "publish"],
-    &["perf"],
-];
+const SUBCOMMANDS: [&[&str]; 9] =
+    [&["info"], &["export"], &["convert"], &["render"], &["run"], &["commands"], &["mcp"], &["connect", "publish"], &["perf"]];
 
 #[test]
 fn every_subcommand_takes_help_and_the_version() {
@@ -89,7 +79,7 @@ fn a_flag_given_twice_and_bad_values_are_refused() {
     usage_error(&["info", "x.figcraft", "--json", "--json"]);
     usage_error(&["render", "x.figcraft", "-o", "a.png", "--scale", "0"]);
     usage_error(&["export", "x.figcraft", "-o", "out", "--format", "bmp"]);
-    usage_error(&["mcp", "--attach", "nope"]);
+    usage_error(&["mcp", "--attach", "7979"]);
     usage_error(&["run", "s.json", "--in-place"]);
 }
 
@@ -207,17 +197,6 @@ fn the_variables_are_declared_on_their_flags() {
             binary().args(["commands", "--filter", "layer.add"]).env("FIGCRAFT_NO_SYSTEM_FONTS", value).stdin(Stdio::null()).output().unwrap();
         assert_eq!(output.status.code(), Some(code), "{value:?}: {}", String::from_utf8_lossy(&output.stderr));
     }
-    // The server key's value is never printed in help; an unreachable server reports itself, not the key.
-    let secret = "do-not-print-this-key-0123456789";
-    let help = binary().args(["plugin", "publish", "--help"]).env("FIGCRAFT_SERVER_KEY", secret).output().unwrap();
-    let help = String::from_utf8_lossy(&help.stdout).into_owned();
-    assert!(help.contains("FIGCRAFT_SERVER_KEY") && !help.contains(secret), "{help}");
-    let dir = workdir("key");
-    let failed =
-        binary().args(["plugin", "publish"]).arg(&dir).args(["--server", "ws://127.0.0.1:9/"]).env("FIGCRAFT_SERVER_KEY", secret).output().unwrap();
-    assert_eq!(failed.status.code(), Some(1));
-    assert!(!String::from_utf8_lossy(&failed.stderr).contains(secret), "{}", String::from_utf8_lossy(&failed.stderr));
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[cfg(unix)]
@@ -240,20 +219,6 @@ fn perf_prints_its_tables_on_stdout_and_its_progress_on_stderr() {
     let got = invoke(["perf", "--no-system-fonts", "--layers", "10", "--instances", "0"]);
     assert_eq!(got.code, 0, "{}", got.err);
     assert!(!got.out.contains("inst."), "{}", got.out);
-}
-
-#[test]
-fn a_server_key_flag_and_an_unreachable_app_fail_with_exit_1_and_a_message() {
-    let dir = workdir("publish");
-    let missing = dir.join("no-such-plugin");
-    let got = invoke(["plugin", "publish", missing.to_str().unwrap(), "--server", "ws://127.0.0.1:1/", "--key", "secret-key"]);
-    assert_eq!(got.code, 1, "{}", got.err);
-    assert!(got.err.starts_with("error: "), "{}", got.err);
-    assert!(!got.err.contains("secret-key") && got.out.is_empty(), "{} {}", got.err, got.out);
-    let got = invoke(["mcp", "--attach", "127.0.0.1:1"]);
-    assert_eq!(got.code, 1, "{}", got.err);
-    assert!(got.err.contains("can't reach the FigCraft app at 127.0.0.1:1"), "{}", got.err);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// `--strict` writes what leaves nothing out as without it, and refuses (exit 1, the reasons listed,

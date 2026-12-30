@@ -118,10 +118,7 @@ pub fn rail(app: &mut FigApp, ui: &mut Ui) -> bool {
         (Icon::Assets, tr("Assets"), Some(LeftTab::Assets)),
         (Icon::Variable, tr("Variables"), None),
     ];
-    // The Agent sits with the file tabs on the desktop: it takes the whole panel while it is open.
-    #[cfg(not(target_arch = "wasm32"))]
-    items.insert(2, (Icon::Agent, tr("Agent"), Some(LeftTab::Agent)));
-    // Icon libraries are downloaded, so the browser build has none.
+    // Icon libraries are folders on this computer, so the browser build has none.
     #[cfg(not(target_arch = "wasm32"))]
     items.insert(2, (Icon::IconLibrary, tr("Icons"), Some(LeftTab::Icons)));
     // More shapes, on boards: their shape sets.
@@ -159,9 +156,6 @@ pub fn rail(app: &mut FigApp, ui: &mut Ui) -> bool {
                         app.ui.open_left_panel();
                     }
                     app.ui.versions = Default::default();
-                    // Remember whether the window should open on the Agent tab next time.
-                    #[cfg(not(target_arch = "wasm32"))]
-                    app.chat.remember_tab(tb == LeftTab::Agent && !app.ui.left_collapsed);
                 }
                 None => {
                     app.ui.variables.get_or_insert_with(Default::default);
@@ -195,12 +189,6 @@ pub fn left_panel(app: &mut FigApp, ui: &mut Ui) {
         crate::versions::panel(app, ui);
         return;
     }
-    // The Agent tab is the conversation alone: no file header, Pages or Layers.
-    #[cfg(not(target_arch = "wasm32"))]
-    if app.ui.left_tab == LeftTab::Agent {
-        crate::chat::panel(app, ui);
-        return;
-    }
     let t = Tokens::get(ui.ctx());
     let full = ui.max_rect();
     // Header: file name (or "Assets") + branch menu + collapse.
@@ -213,7 +201,6 @@ pub fn left_panel(app: &mut FigApp, ui: &mut Ui) {
         LeftTab::Assets => Some(tr("Assets")),
         LeftTab::Plugins => Some(tr("Plugins")),
         // Reached only in the browser build, where the tab has no conversation.
-        LeftTab::Agent => Some(tr("Agent")),
         LeftTab::Icons => Some(tr("Icons")),
         LeftTab::Shapes => Some(tr("More shapes")),
         LeftTab::File => None,
@@ -279,7 +266,7 @@ pub fn left_panel(app: &mut FigApp, ui: &mut Ui) {
     ui.painter().line_segment([head.left_bottom(), head.right_bottom()], Stroke::new(1.0, t.border));
     match app.ui.left_tab {
         // The browser build has no agent: its tab shows the file.
-        LeftTab::File | LeftTab::Agent => {
+        LeftTab::File => {
             pages(app, ui);
             layers(app, ui);
         }

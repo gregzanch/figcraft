@@ -823,7 +823,7 @@ pub fn specs() -> Vec<CommandSpec> {
                     .or_else(|| (at > 0 && at <= n).then(|| t.style_at(at - 1).link.clone()).flatten());
                 match link {
                     Some(url) if crate::doc_urls::openable(&url) => {
-                        s.request_ui("open.url", json!({"url": url}));
+                        s.request_ui("link.copy", json!({"url": url}));
                         Ok(json!({"url": url}))
                     }
                     Some(url) => Err(bad("text.openLink", format!("`{url}` is not a web or mail link"))),
@@ -834,12 +834,9 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "text.fonts",
             "List fonts",
-            "{family? (list its styles), style?, features? (the face's OpenType features), axes? (the face's variation axes and named instances), downloadable? (instead: the font store's families that aren't installed; font.download gets one), query? (with downloadable: only those with this in their name)}",
+            "{family? (list its styles), style?, features? (the face's OpenType features), axes? (the face's variation axes and named instances)}",
             false,
             |_, p| {
-                if boolean(p, "downloadable").unwrap_or(false) {
-                    return Ok(json!(crate::fonts::downloadable(&string(p, "query").unwrap_or_default())));
-                }
                 let face = |f: &str| figcraft_text::find_face(f, &string(p, "style").unwrap_or_else(|| "Regular".into()));
                 Ok(match string(p, "family") {
                     Some(f) if boolean(p, "features").unwrap_or(false) => json!(face(&f).map(|face| face.feature_tags()).unwrap_or_default()),

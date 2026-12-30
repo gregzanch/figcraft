@@ -5,10 +5,10 @@ use super::open::open_extensions;
 use super::services::{DialogFuture, PickFuture, Picked, RepaintWaker, Services};
 use super::state::{LEFT_PANEL, LeftTab, MOBILE_STRIP, MobilePanel, NARROW_WIDTH, PANEL_DEFAULT, RIGHT_PANEL, RightTab, TitleBar, fit_panels};
 use super::{
-    Arc, Done, FigApp, NodeId, OsStr, Path, PathBuf, PendingAck, PendingDialog, Poll, Session, TaskContext, UiState, Value, Waker, a11y, branch_ui,
-    canvas, cjk, comments, cursors, dev_compare, dialogs, frame_stats, home, home_recents, i18n, icons, import_report, json, layers, live, menus,
-    missing_fonts, motion, online, plugins_ui, present, render_worker, right, selection_spacing, shortcuts, style_picker, tabs, theme, toolbar,
-    ui_scale, updates_ui, variable_ui, versions, widgets, windows,
+    Arc, FigApp, NodeId, OsStr, Path, PathBuf, PendingAck, PendingDialog, Poll, Session, TaskContext, UiState, Value, Waker, a11y, branch_ui, canvas,
+    cjk, comments, cursors, dev_compare, dialogs, frame_stats, home, home_recents, i18n, icons, import_report, json, layers, menus, missing_fonts,
+    motion, plugins_ui, present, render_worker, right, selection_spacing, shortcuts, style_picker, tabs, theme, toolbar, ui_scale, variable_ui,
+    versions, widgets, windows,
 };
 
 mod clipboard;
@@ -51,15 +51,12 @@ impl FigApp {
             control_queue: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             async_control: crate::control_async::AsyncControl::default(),
-            #[cfg(not(target_arch = "wasm32"))]
-            chat: crate::chat::Chat::default(),
             control_waits: Default::default(),
             timer_music: Default::default(),
             control_input: Vec::new(),
             frame_stats: frame_stats::FrameStats::default(),
             windows: windows::Windows::default(),
             window_requests: Vec::new(),
-            waiting: Vec::new(),
             monitors: Vec::new(),
             monitor_scales: Vec::new(),
             monitors_ppp: None,
@@ -70,10 +67,6 @@ impl FigApp {
             dialog_front: None,
             ui_context: None,
             automation_roots: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            agents: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            in_app_folders: Default::default(),
             control_input_doc: None,
             control_synthetic: false,
             input_acks: Vec::new(),
@@ -89,7 +82,6 @@ impl FigApp {
             logic_ticked: false,
             ui_frame_stamp: None,
             ime: egui::ime_context::ImeContextTracker::new(),
-            updates_rt: updates_ui::Runtime::default(),
             framework_dialogs: craft_ui::dialog::DialogHost::new(),
             framework_host: crate::framework::host(Arc::clone(&host_files)),
             host_files,
@@ -203,9 +195,6 @@ impl FigApp {
     /// The files whose prototypes window `window` (0: the main window), with state `ui`, plays.
     fn played_in(&self, ui: &UiState, window: u64, out: &mut Vec<u64>) {
         let own = || self.session.docs.iter().map(|d| d.uid).filter(|u| self.windows.of(*u) == window);
-        if ui.view_only.is_some() {
-            out.extend(own());
-        }
         if ui.present.is_some() {
             match ui.present_active.and_then(|id| ui.presents.iter().find(|t| t.id == id)) {
                 Some(tab) => out.push(tab.doc_uid),
@@ -289,11 +278,8 @@ impl FigApp {
         // already happened and would otherwise duplicate).
         self.end_input_frame(&ctx);
         // Plugins installed, removed or set up are kept at once: a crash doesn't lose them.
-        // So are the owner tokens of files put online, and preferences a command keeps at once.
-        if std::mem::take(&mut self.session.plugins.unsaved)
-            | std::mem::take(&mut self.session.live.unsaved)
-            | std::mem::take(&mut self.session.prefs_unsaved)
-        {
+        // So are preferences a command keeps at once.
+        if std::mem::take(&mut self.session.plugins.unsaved) | std::mem::take(&mut self.session.prefs_unsaved) {
             self.save_prefs();
         }
         // So is the project library, each time it changes.
@@ -324,21 +310,6 @@ impl FigApp {
         // target/caret. Outgoing IME receipts run after mutation and cannot authorize it.
         let ime_input = shortcuts::ImeInputBaseline::capture(self);
         let t = theme::Tokens::get(&ctx);
-        // The agent's settings are read once, before the first frame lays out the panels: a
-        // window last left on the Agent tab opens on it.
-        #[cfg(not(target_arch = "wasm32"))]
-        if !self.chat.is_loaded() {
-            let path = self.services.agent_config_path();
-            self.chat.ensure_loaded(path);
-            if self.chat.agents.panel {
-                self.ui.left_tab = LeftTab::Agent;
-                self.ui.left_collapsed = false;
-            }
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        crate::chat::publish_model(self);
-        #[cfg(not(target_arch = "wasm32"))]
-        crate::chat::shortcut(self, &ctx);
         // A field that had the keyboard when the frame began keeps its keys from the shortcuts
         // even if it lets go during the frame (Enter commits it), or as it began (egui drops the
         // focus on Escape before the frame, which cancels the field's edit and nothing else).
@@ -381,15 +352,9 @@ impl FigApp {
         tabs::relink_presents(self);
         // A library style followed from another window opens in this window's editor.
         style_picker::leave_for_requested(self, &ctx);
-        // A window that only presents has no tabs to go to (crate::view_only).
-        let view_only = self.ui.view_only.is_some();
-        // An embed of a file's canvas: the editor below draws it, its interface hidden.
-        let embed_canvas = view_only && crate::view_only::canvas(self);
         // A presentation in a window of its own plays on whatever this window shows.
         present::show_window(self, &ctx);
-        if !view_only {
-            tabs::tab_bar(self, ui);
-        }
+        tabs::tab_bar(self, ui);
         // Control/window work and this pass's physical tab click may have replaced the owner.
         // A shared field ID in that replacement must never consume the old commit marker.
         let field_save = shortcuts::revalidate_field_save(self, &ctx, field_save);
@@ -397,19 +362,14 @@ impl FigApp {
         // presenter), before the panels, the canvas (an open comment thread closes on Escape) and the
         // dialogs: Escape during a drag in that window ends the drag, and nothing else.
         crate::variables_panel::keys(self, &ctx);
-        if self.ui.present.is_some() || (view_only && !embed_canvas) {
+        if self.ui.present.is_some() {
             // Leaving the editor ends the way back from a main component to its instance.
             self.leave_return_to_instance();
             // A close request can arrive while the presenter fills the window. Let its unsaved
             // changes dialog take Escape and draw above the player just as it does in the editor.
             dialogs::keys(self, &ctx);
-            if view_only {
-                crate::view_only::show(self, ui);
-            } else {
-                present::show(self, ui);
-            }
+            present::show(self, ui);
             dialogs::show(self, &ctx);
-            updates_ui::show(self, ui);
             // What went wrong while presenting (a widget's plugin failing) shows over it.
             self.toast_ui(&ctx);
             windows::requests(self, &ctx);
@@ -429,7 +389,6 @@ impl FigApp {
             shortcuts::home_keys(self, &ctx);
             dialogs::keys(self, &ctx);
             dialogs::show(self, &ctx);
-            updates_ui::show(self, ui);
             self.toast_ui(&ctx);
             windows::requests(self, &ctx);
             shortcuts::clear_field_save_marker(&ctx);
@@ -521,7 +480,6 @@ impl FigApp {
                         LeftTab::File => i18n::tr("Layers"),
                         LeftTab::Assets => i18n::tr("Assets"),
                         LeftTab::Plugins => i18n::tr("Plugins"),
-                        LeftTab::Agent => i18n::tr("Agent"),
                         LeftTab::Icons => i18n::tr("Icons"),
                         LeftTab::Shapes => i18n::tr("More shapes"),
                     };
@@ -604,33 +562,26 @@ impl FigApp {
         }
         // Before the shortcuts: keys the hovered pane's prototype uses don't reach the editor, and
         // the arrows step through comment threads with the Comment tool.
-        // An embed's canvas has no shortcuts, menus or editing windows: it is only looked at.
-        if embed_canvas {
-            shortcuts::clear_field_save_marker(&ctx);
-        } else {
-            present::show_pane(self, &ctx);
-            comments::keys(self, &ctx);
-            dev_compare::keys(self, &ctx);
-            branch_ui::keys(self, &ctx);
-            crate::version_compare::keys(self, &ctx);
-            live::dialog_keys(self, &ctx);
-            super::shortcuts_panel::keys(self, &ctx);
-            dialogs::keys(self, &ctx);
-            // The editor may have closed under a scrub this frame (a press on the canvas), or the
-            // interface been hidden: the panels drew its row this frame if it still shows.
-            crate::proto_panel::finish_lost_scrub(self, &ctx, true);
-            shortcuts::handle_input(self, &ctx, typing, paste, ime_input, field_save);
-            menus::popups(self, &ctx);
-            variable_ui::picker(self, &ctx);
-            style_picker::show(self, &ctx);
-            crate::component_panel::prop_edit_window(self, &ctx);
-            crate::layout_panel::show(self, &ctx);
-            crate::right::show_stroke_settings(self, &ctx);
-        }
+        present::show_pane(self, &ctx);
+        comments::keys(self, &ctx);
+        dev_compare::keys(self, &ctx);
+        branch_ui::keys(self, &ctx);
+        crate::version_compare::keys(self, &ctx);
+        super::shortcuts_panel::keys(self, &ctx);
+        dialogs::keys(self, &ctx);
+        // The editor may have closed under a scrub this frame (a press on the canvas), or the
+        // interface been hidden: the panels drew its row this frame if it still shows.
+        crate::proto_panel::finish_lost_scrub(self, &ctx, true);
+        shortcuts::handle_input(self, &ctx, typing, paste, ime_input, field_save);
+        menus::popups(self, &ctx);
+        variable_ui::picker(self, &ctx);
+        style_picker::show(self, &ctx);
+        crate::component_panel::prop_edit_window(self, &ctx);
+        crate::layout_panel::show(self, &ctx);
+        crate::right::show_stroke_settings(self, &ctx);
         self.end_unwanted_text_preview(&ctx);
         self.end_pen_outside_design();
         dialogs::show(self, &ctx);
-        updates_ui::show(self, ui);
         // A scrub that changed speed (the pointer moved up or down) says so at the bottom.
         if let Some(notice) = ctx.data_mut(|d| d.remove_temp::<&'static str>(widgets::scrub_notice_id())) {
             self.toast(i18n::tr(notice));
@@ -645,16 +596,8 @@ impl FigApp {
         a11y::end(self, &ctx);
         self.field_focus = a11y::field_focused(&ctx);
         windows::requests(self, &ctx);
-        // Your pointer, selection and view to the others in each live session (when they
-        // changed), from the window with its file.
-        let windows = &self.windows;
-        self.session.live_sync_in(|uid| uid.map_or(0, |u| windows.of(u)) == windows.current);
-        crate::live::agent::follow_check(self);
-        if self.session.live_backlog() {
-            ctx.request_repaint();
-        }
         // The canvas editor's IME context is observed exactly once per pass, after every command
-        // this pass ran (shortcuts, menus, dialogs, window requests and live sync). A focused panel
+        // this pass ran (shortcuts, menus, dialogs, window requests). A focused panel
         // field or an open palette owns the platform IME instead; the early `home`/present paths
         // above make the same single idle observation.
         self.observe_ime(&ctx, !typing && !self.field_focus && self.ui.palette.is_none());

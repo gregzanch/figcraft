@@ -52,8 +52,8 @@ fn opening_a_file_lists_its_missing_fonts_and_not_the_installed_ones() {
     u.app.run_user("file.open", json!({"path": path}));
     std::fs::remove_file(&path).unwrap();
     u.frame(vec![]);
-    let family = json!({"family": "FigCraft Missing UI", "layers": 2, "source": null, "shownIn": stand_in("FigCraft Missing UI")});
-    assert_eq!(listed(&u), json!({"families": [family], "indexing": false, "consent": null}));
+    let family = json!({"family": "FigCraft Missing UI", "layers": 2, "shownIn": stand_in("FigCraft Missing UI")});
+    assert_eq!(listed(&u), json!({"families": [family], "indexing": false}));
     u.frame(vec![]);
     let shown = u.frame_output(vec![]).shapes;
     assert!(crate::import_report_tests::shown_texts(shown).iter().any(|t| t == "2 text layers"));
@@ -161,7 +161,7 @@ fn text_menu_shows_the_window_for_the_file_in_front_even_with_nothing_missing() 
     assert!(fonts_indexed());
     let mut u = Ui::new(Session::new());
     assert!(u.app.run("text.missingFonts", json!({})).is_some());
-    assert_eq!(listed(&u), json!({"families": [], "indexing": false, "consent": null}));
+    assert_eq!(listed(&u), json!({"families": [], "indexing": false}));
     u.frame(vec![]);
     let shown = u.frame_output(vec![]).shapes;
     assert!(crate::import_report_tests::shown_texts(shown).iter().any(|t| t == "All the fonts this file uses are installed"));
@@ -182,8 +182,8 @@ fn asked_for_before_the_fonts_are_indexed_it_lists_them_once_they_are() {
     let uid = u.app.session.ds().unwrap().uid;
     u.app.ui.missing_fonts = Some(crate::missing_fonts::Shown::new(uid, Vec::new(), true));
     u.frame(vec![]);
-    let family = json!({"family": "FigCraft Missing Indexing", "layers": 2, "source": null, "shownIn": stand_in("FigCraft Missing Indexing")});
-    assert_eq!(listed(&u), json!({"families": [family], "indexing": false, "consent": null}));
+    let family = json!({"family": "FigCraft Missing Indexing", "layers": 2, "shownIn": stand_in("FigCraft Missing Indexing")});
+    assert_eq!(listed(&u), json!({"families": [family], "indexing": false}));
 }
 
 #[test]
@@ -224,65 +224,6 @@ pub(crate) fn click_button_now(u: &mut Ui, label: &str) {
     let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
     u.button(at, true);
     u.button(at, false);
-}
-
-#[test]
-fn a_family_the_font_store_has_offers_download_and_asks_before_any_download() {
-    // A store folder of the tests' own, where downloading was never turned on.
-    figcraft_engine::fonts::download::use_store_dir(std::env::temp_dir().join(format!("figcraft-ui-font-store-{}", std::process::id())));
-    assert!(fonts_indexed());
-    let Some(store) = ["Lato", "Merriweather"].into_iter().find(|f| !figcraft_text::has_family(f)) else {
-        eprintln!("skipped: these fonts are installed");
-        return;
-    };
-    let path = saved("download", &["FigCraft Missing Download", store]);
-    let mut u = Ui::new(Session::new());
-    u.app.run_user("file.open", json!({"path": path}));
-    std::fs::remove_file(&path).unwrap();
-    u.frame(vec![]);
-    assert_eq!(
-        listed(&u)["families"],
-        json!([
-            {"family": "FigCraft Missing Download", "layers": 2, "source": null, "shownIn": stand_in("FigCraft Missing Download")},
-            {"family": store, "layers": 1, "source": "Google Fonts", "shownIn": stand_in(store)}
-        ])
-    );
-    let shown = crate::import_report_tests::shown_texts(u.frame_output(vec![]).shapes);
-    assert_eq!(shown.iter().filter(|t| *t == "Download").count(), 1, "only the family the store has: {shown:?}");
-
-    click_button(&mut u, "Download");
-    assert_eq!(listed(&u)["consent"], store, "downloading is off: the user is asked first");
-    let shown = crate::import_report_tests::shown_texts(u.frame_output(vec![]).shapes);
-    assert!(shown.iter().any(|t| t == "Allow downloading fonts?"), "{shown:?}");
-    assert!(figcraft_engine::fonts::downloads().is_empty(), "nothing downloads before the user allows it");
-
-    click_button(&mut u, "Not now");
-    assert_eq!(listed(&u)["consent"], Value::Null);
-    assert!(!figcraft_engine::fonts::downloads_allowed() && figcraft_engine::fonts::downloads().is_empty());
-}
-
-#[test]
-fn picking_a_font_the_store_has_opens_the_window_on_its_download() {
-    figcraft_engine::fonts::download::use_store_dir(std::env::temp_dir().join(format!("figcraft-ui-font-store-{}", std::process::id())));
-    assert!(fonts_indexed());
-    let Some(store) = ["Bungee Shade", "Merriweather", "Lato"].into_iter().find(|f| !figcraft_text::has_family(f)) else {
-        eprintln!("skipped: these fonts are installed");
-        return;
-    };
-    let mut u = Ui::new(Session::new());
-    u.app.run("text.create", json!({"text": "Hamburgefonstiv", "props": {"fontFamily": "FigCraft Missing Pick"}}));
-    // A family the store doesn't have, or one that is installed, opens nothing.
-    crate::missing_fonts::fetch(&mut u.app, "FigCraft Missing Pick");
-    if let Some(installed) = figcraft_text::family_names().first() {
-        crate::missing_fonts::fetch(&mut u.app, installed);
-    }
-    assert_eq!(listed(&u), Value::Null);
-
-    u.app.run("text.style", json!({"fontFamily": store}));
-    crate::missing_fonts::fetch(&mut u.app, store);
-    assert_eq!(listed(&u)["consent"], store, "downloading is off: the user is asked first");
-    assert!(listed(&u)["families"].as_array().unwrap().iter().any(|f| f["family"] == store));
-    assert!(figcraft_engine::fonts::downloads().is_empty(), "nothing downloads before the user allows it");
 }
 
 /// A font here whose face has a version and a PostScript name, or `None` (the test is skipped).

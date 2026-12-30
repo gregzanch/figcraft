@@ -11,8 +11,8 @@ use figcraft_engine::tools::ToolId;
 use serde_json::{Value, json};
 
 use crate::layers_drag_tests::Ui;
-use crate::live_tests::{flat, has_text, text_center};
 use crate::shortcuts_tests::press;
+use crate::test_view::{flat, has_text, text_center};
 
 pub(crate) fn click(u: &mut Ui, p: Pos2) {
     for pressed in [true, false] {
@@ -401,35 +401,35 @@ fn a_minimized_boards_top_right_pill_opens_its_panel() {
 }
 
 #[test]
-fn a_board_offers_share_in_its_top_right_pill_while_its_panel_is_hidden() {
+fn a_board_offers_export_in_its_top_right_pill_while_its_panel_is_hidden() {
     let mut u = board();
     let shapes = flat(&u.frame_output(vec![]).shapes);
-    let shares = |shapes: &[egui::Shape]| crate::live_tests::texts(shapes).iter().filter(|(t, ..)| t == "Share").count();
-    assert_eq!(shares(&shapes), 1, "Share shows once, without the panel");
-    let at = text_center(&shapes, "Share");
+    // The button: the Design panel names a section Export too, further down.
+    let exports = |shapes: &[egui::Shape]| crate::test_view::texts(shapes).iter().filter(|(t, p, _)| t == "Export" && p.y < 80.0).count();
+    assert_eq!(exports(&shapes), 1, "Export shows once, without the panel");
+    let at = text_center(&shapes, "Export");
     assert!(at.y < 80.0 && at.x > u.app.canvas.rect.center().x, "it sits at the board's top right ({at:?})");
     click(&mut u, at);
-    let shapes = flat(&u.frame_output(vec![]).shapes);
-    assert!(has_text(&shapes, "Share this file"), "its popover opens");
-    // With the panel shown, Share is the panel's, once.
+    assert!(std::mem::take(&mut u.app.ui.export_preview), "it opens the export window");
+    // With the panel shown, Export is the panel's, once.
     u.app.run("view.design", json!({}));
     u.frame(vec![]);
     let shapes = flat(&u.frame_output(vec![]).shapes);
-    assert_eq!(shares(&shapes), 1, "the panel's Share only");
-    assert!(text_center(&shapes, "Share").x > u.app.canvas.rect.max.x, "in the panel, beside the canvas");
-    // Minimized with nothing selected, the interface hides the panel again: Share is the pill's.
+    assert_eq!(exports(&shapes), 1, "the panel's Export only");
+    assert!(text_center(&shapes, "Export").x > u.app.canvas.rect.max.x, "in the panel, beside the canvas");
+    // Minimized with nothing selected, the interface hides the panel again: Export is the pill's.
     u.app.run("view.minimize", json!({"on": true}));
     u.frame(vec![]);
     let shapes = flat(&u.frame_output(vec![]).shapes);
     assert!(u.app.ui.right_panel_rect.is_none(), "minimized: no panel");
-    assert_eq!(shares(&shapes), 1, "Share shows in the pill again");
-    assert!(text_center(&shapes, "Share").x < u.app.canvas.rect.max.x, "on the canvas");
+    assert_eq!(exports(&shapes), 1, "Export shows in the pill again");
+    assert!(text_center(&shapes, "Export").x < u.app.canvas.rect.max.x, "on the canvas");
     // Hidden (the panel still asked for), the interface shows nothing of it, in the pill neither.
     u.app.run("view.minimize", json!({"on": false}));
     u.app.run("view.toggleUi", json!({"on": true}));
     u.frame(vec![]);
     let shapes = flat(&u.frame_output(vec![]).shapes);
-    assert_eq!(shares(&shapes), 0, "hidden: no Share");
+    assert_eq!(exports(&shapes), 0, "hidden: no Export");
 }
 
 #[test]
@@ -491,35 +491,6 @@ fn the_selection_bar_sets_a_connectors_style_and_offers_nothing_for_a_stamp() {
     u.frame(vec![]);
     u.frame(vec![]);
     assert!(bar(&u).is_none());
-}
-
-#[test]
-fn a_board_you_only_view_offers_no_bar() {
-    let (mut h, _) = crate::live_tests::Harness::new();
-    h.app.session.execute("file.newBoard", &json!({})).unwrap();
-    let st = id(&h.app.session.execute("board.sticky", &json!({"x": 0, "y": 0})).unwrap());
-    h.frames(2);
-    assert!(bar_shown(&h.ctx), "the bar shows for the selected sticky");
-    crate::live_server_tests::joined(&mut h, figcraft_engine::live::Access::View);
-    h.app.session.execute("select.set", &json!({"ids": [st]})).unwrap();
-    h.frames(2);
-    assert!(h.app.session.active_read_only().is_some());
-    assert!(!bar_shown(&h.ctx), "view only: nothing to edit");
-}
-
-/// With an agent at work and no one else in the session, the top-right pill makes room for the
-/// agent's avatar: the people menu's chevron ends before the Design panel's button.
-#[test]
-fn the_top_right_pill_makes_room_for_an_agent_at_work() {
-    let mut u = board();
-    u.app.session.execute_as(Some("Helper"), "board.sticky", &json!({"x": 0, "y": 0})).unwrap();
-    u.ctx.enable_accesskit();
-    u.frame(vec![]);
-    let agent = top_pill_control(&mut u, "Helper (agent)");
-    let chevron = top_pill_control(&mut u, "People in this file");
-    let design = top_pill_control(&mut u, "Design panel");
-    assert!(agent.max.x <= chevron.min.x, "the agent's avatar, then the chevron ({agent:?}, {chevron:?})");
-    assert!(chevron.max.x <= design.min.x, "the chevron ends before the Design panel's button ({chevron:?}, {design:?})");
 }
 
 #[test]

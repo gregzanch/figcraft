@@ -7,7 +7,7 @@ use figcraft_engine::file_access::{Roots, confined};
 
 use serde_json::{Value, json};
 
-use crate::backend::{Backend, CallFailure};
+use crate::backend::Backend;
 use crate::prompts;
 use crate::resources;
 use crate::tools::{call_tool, tool_definitions};
@@ -51,8 +51,8 @@ which main. Verify your work: \
 inspect_document / get_node return the layer tree as JSON (check sizes, fills, layout, overrides), and \
 screenshot returns a PNG of the page or of given layers to look at. undo/redo step through history. \
 Comments: comment.list returns threads (text, anchor node id, frame, page, x/y, replies); fix open ones, \
-reply with what changed, then resolve (a reply reopens a thread). To react to new feedback, call \
-wait_for_changes {after, timeoutMs} and pass the returned cursor back. \
+reply with what changed, then resolve (a reply reopens a thread). wait_for_changes {after} lists \
+the comment events since a cursor and returns the next one. \
 Design review: design.audit {scope} reports spacing, radii, type, colour, contrast, copy and naming findings \
 with severities; design.fix repairs the fixable ones as one undo step; design.rules lists the rules and \
 presets; design.configure {preset, grid, radii, brand, disabled} sets the file's design system, and \
@@ -97,24 +97,6 @@ impl Backend for AsAgent<'_> {
         self.inner.call(method, params)
     }
 
-    fn list_design_documents(&mut self) -> Result<Vec<crate::DesignDocument>, String> {
-        self.inner.list_design_documents()
-    }
-
-    fn call_with_outcome(&mut self, method: &str, params: Value) -> Result<Value, CallFailure> {
-        let params = self.signed(method, params);
-        self.inner.call_with_outcome(method, params)
-    }
-
-    fn call_within(&mut self, method: &str, params: Value, wait: std::time::Duration) -> Result<Value, String> {
-        let params = self.signed(method, params);
-        self.inner.call_within(method, params, wait)
-    }
-
-    fn has_ui(&self) -> bool {
-        self.inner.has_ui()
-    }
-
     fn describe(&self) -> String {
         self.inner.describe()
     }
@@ -125,10 +107,6 @@ impl Backend for AsAgent<'_> {
 
     fn screenshot_png(&mut self) -> Result<Vec<u8>, String> {
         self.inner.screenshot_png()
-    }
-
-    fn window_png(&mut self, window: u64) -> Result<Vec<u8>, String> {
-        self.inner.window_png(window)
     }
 
     fn agent_folders(&mut self) -> Result<Value, String> {
@@ -270,15 +248,7 @@ impl Server {
     fn roots_note(&self) -> String {
         let Some(r) = &self.roots else { return String::new() };
         let j = r.to_json();
-        let files = format!(" Files: only these folders may be read: {}; written: {} (any other path is refused).", j["read"], j["write"]);
-        if r.allowed_servers().is_empty() {
-            files
-        } else {
-            format!(
-                "{files} Collaboration: may only join links on {} and publish or share files there; other network requests are refused.",
-                j["allowedServers"]
-            )
-        }
+        format!(" Files: only these folders may be read: {}; written: {} (any other path is refused).", j["read"], j["write"])
     }
 
     fn notification(&mut self, method: &str) {

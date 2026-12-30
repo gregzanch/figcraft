@@ -1,8 +1,5 @@
 //! The crate's integration tests, built as one test binary.
 
-#[cfg(not(target_arch = "wasm32"))]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod agents;
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod canvas_pan_release;
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

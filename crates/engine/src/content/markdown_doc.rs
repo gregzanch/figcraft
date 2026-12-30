@@ -1,9 +1,9 @@
 //! Documents (gap 31): a frame holding Markdown source ([`Node::markdown`]) whose layers its source
 //! makes: a text for each heading, paragraph and list, and a code block for each fenced block. The
 //! commands only write the source; [`settle`] keeps the layers in step with it in the normalize
-//! pass, so every entry point (`node.create`, `node.set`, undo, a live session's edit) ends the
+//! pass, so every entry point (`node.create`, `node.set`, undo, a branch merge) ends the
 //! same. A block's layer is updated in place and only when it differs, so a second pass, a
-//! reopened file and a live session's copy of the layers change nothing.
+//! reopened file and a merged copy of the layers change nothing.
 
 use std::collections::BTreeSet;
 
@@ -98,7 +98,7 @@ fn follow_link(s: &mut Session, p: &Value) -> Result<Value> {
     let found = match md_target(&url) {
         Some(t) => resolve(s.doc()?, &t).ok_or_else(|| bad(CMD, "the layer or variable this link names is no longer in the file"))?,
         None if crate::doc_urls::openable(&url) => {
-            s.request_ui("open.url", json!({"url": url}));
+            s.request_ui("link.copy", json!({"url": url}));
             return Ok(json!({"url": url}));
         }
         None => return Err(bad(CMD, format!("`{url}` is not a layer, variable, web or mail link"))),

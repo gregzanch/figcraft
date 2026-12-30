@@ -153,7 +153,6 @@ fn dynamic_labels() -> Vec<&'static str> {
     v.extend(Group::ALL.iter().map(|g| g.label()));
     v.extend(GESTURES.iter().flat_map(|(_, label, mac, other)| [*label, *mac, *other]));
     v.extend(DATA_LABELS);
-    v.push(figcraft_engine::live::TOO_LARGE_TO_JOIN);
     // The starter templates' names, descriptions and kinds.
     v.extend(figcraft_engine::templates::TEMPLATES.iter().flat_map(|t| [t.name, t.description, t.kind.label()]));
     v
@@ -485,17 +484,6 @@ fn engine_refusals_read_in_the_ui_language_with_english_fallback() {
     for e in [EngineError::Disabled("x.y".into(), "not a known reason".into()), EngineError::NoDocument] {
         assert_eq!(super::engine_error_in(es, &e), e.to_string());
     }
-}
-
-#[test]
-fn a_live_failure_the_ui_knows_is_read_back_for_translation() {
-    use figcraft_engine::live::TOO_LARGE_TO_JOIN;
-    let reason = TOO_LARGE_TO_JOIN.replace("{mb}", "1024");
-    assert!(matches!(crate::live::failure_text(&reason), std::borrow::Cow::Owned(t) if t == reason));
-    assert!(matches!(crate::live::failure_text("Couldn't reach the server"), std::borrow::Cow::Borrowed(_)));
-    // Someone's spotlight you don't follow is said with the banner's translated text.
-    let spotlight = format!("Hana{}", figcraft_engine::live::SPOTLIGHTING_SUFFIX);
-    assert!(matches!(crate::live::failure_text(&spotlight), std::borrow::Cow::Owned(t) if t == "Hana is spotlighting"));
 }
 
 #[test]

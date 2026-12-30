@@ -37,9 +37,6 @@ pub struct Window {
     /// change there into a move and resize, which fought a drag, and between screens of different
     /// scales threw the window back onto the screen it left, over and over (#1318).
     place: Geometry,
-    /// Which window of the restored session it is: online files still on their way open in it
-    /// (and keep it open until they arrive, or can't).
-    pub(crate) restored: Option<usize>,
 }
 
 /// A window's own UI state.
@@ -94,12 +91,6 @@ impl Windows {
     /// The window holding open file `uid` (0: the main window).
     pub fn of(&self, uid: u64) -> u64 {
         self.list.iter().find(|w| w.docs.contains(&uid)).map_or(0, |w| w.id)
-    }
-
-    /// The window that is window `k` of the restored session (the main window when it is gone,
-    /// or never opened).
-    pub(crate) fn restored(&self, k: usize) -> u64 {
-        self.list.iter().find(|w| w.restored == Some(k)).map_or(0, |w| w.id)
     }
 
     pub fn exists(&self, id: u64) -> bool {
@@ -191,8 +182,8 @@ pub fn guard(app: &mut FigApp, ctx: &Context, f: impl FnOnce(&mut FigApp)) {
     let roots = app.automation_roots.clone().or_else(|| app.applied_frame.and(app.applied_roots.clone()));
     // A frame applying control-channel input (`ui.input`) is automation too, roots or none, and so
     // are this viewport's frames that may still finish its click: a synthetic click on Preferences
-    // can't grant agents anything only the person may. Any other frame is the person's own, also
-    // in a window started with automation roots: they still change the agent settings there.
+    // can't change what only the person may. Any other frame is the person's own, also
+    // in a window started with automation roots.
     let synthetic = app.applied_frame.is_some() || app.synthetic_tails.iter().any(|(viewport, _)| *viewport == ctx.viewport_id());
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         figcraft_engine::file_access::confined(roots.as_ref(), || {
@@ -419,7 +410,7 @@ pub fn open(app: &mut FigApp, ctx: &Context, index: Option<usize>, path: Option<
 pub(crate) fn push(app: &mut FigApp, ui: UiState, geo: Geometry) -> u64 {
     app.windows.last_id += 1;
     let id = app.windows.last_id;
-    app.windows.list.push(Window { id, docs: Vec::new(), active: None, pane: Pane { ui, ..Pane::default() }, geo, place: geo, restored: None });
+    app.windows.list.push(Window { id, docs: Vec::new(), active: None, pane: Pane { ui, ..Pane::default() }, geo, place: geo });
     id
 }
 
@@ -882,9 +873,7 @@ pub(crate) fn begin(app: &mut FigApp, ctx: &Context) {
         w.docs.retain(|u| open.contains(u));
     }
     let closed: Vec<u64> = app.windows.list.iter().map(|w| w.id).collect();
-    // A restored window whose online files are still on their way waits for them.
-    let waiting: Vec<usize> = app.session.restore.joining().map(|(k, _)| k).collect();
-    app.windows.list.retain(|w| !w.docs.is_empty() || w.restored.is_some_and(|k| waiting.contains(&k)));
+    app.windows.list.retain(|w| !w.docs.is_empty());
     let list = &app.windows.list;
     app.windows.selection_revisions.retain(|id, _| *id == 0 || list.iter().any(|w| w.id == *id));
     for id in closed {

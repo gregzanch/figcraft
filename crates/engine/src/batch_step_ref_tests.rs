@@ -707,5 +707,4 @@ fn an_internal_step_says_which_step_without_changing_kind() {
     assert_eq!(s.doc().unwrap(), &before, "the panicking step is rolled back");
     // Kinds without a message are left as they are.
     assert!(matches!(EngineError::NoNode(figcraft_doc::NodeId(7)).at_step(2), EngineError::NoNode(_)));
-    assert!(matches!(EngineError::Waiting.at_step(2), EngineError::Waiting));
 }

@@ -1,7 +1,6 @@
 //! Pasting a web address (#2205): on a board it makes a link card at once (centred in the view, or
-//! with Paste here its top-left at the point), and without the network a note says why there is no
-//! preview; in a design file it stays a text layer. The bar over one card opens its page and reads its
-//! preview again.
+//! with Paste here its top-left at the point), showing the address alone, as no page is ever read; in a
+//! design file it stays a text layer. The bar over one card copies its link.
 
 use std::sync::{Arc, Mutex};
 
@@ -13,17 +12,17 @@ use crate::{FigApp, Services};
 
 const URL: &str = "https://example.com/board-ideas";
 
-/// Records every URL the app asks the platform to open.
+/// Records every text the app copies.
 #[derive(Default, Clone)]
-struct Opened(Arc<Mutex<Vec<String>>>);
+struct Copied(Arc<Mutex<Vec<String>>>);
 
-impl Services for Opened {
-    fn open_url(&mut self, url: &str) {
+impl Services for Copied {
+    fn clipboard_set_text(&mut self, url: &str) {
         self.0.lock().unwrap().push(url.to_string());
     }
 }
 
-fn app(board: bool, services: Opened) -> FigApp {
+fn app(board: bool, services: Copied) -> FigApp {
     let mut s = Session::new();
     if board {
         s.execute("file.newBoard", &json!({})).unwrap();
@@ -37,7 +36,7 @@ fn cards(doc: &Document) -> Vec<NodeId> {
 
 #[test]
 fn a_web_address_pastes_as_a_link_card_on_a_board() {
-    let mut app = app(true, Opened::default());
+    let mut app = app(true, Copied::default());
     crate::menus::paste(&mut app, Some(&format!("  {URL}\n")), None);
     let doc = app.session.doc().unwrap();
     let [card] = cards(doc)[..] else { panic!("one link card") };
@@ -45,9 +44,7 @@ fn a_web_address_pastes_as_a_link_card_on_a_board() {
     assert_eq!(app.session.selection(), vec![card]);
     let view = app.session.ds().unwrap().view.clone();
     assert!((doc.world_bounds(card).unwrap().center().x - view.cx).abs() < 1.0, "centred in the view");
-    // No network here: the card stays, and the note says why it has no preview.
-    let note = app.ui.toast.as_ref().map(|(m, _)| m.clone()).unwrap_or_default();
-    assert!(note.contains(figcraft_engine::live::NO_WEB), "{note}");
+    assert!(app.ui.toast.is_none(), "{:?}", app.ui.toast);
 
     crate::menus::paste(&mut app, Some(URL), Some((500.0, 700.0)));
     let doc = app.session.doc().unwrap();
@@ -58,10 +55,10 @@ fn a_web_address_pastes_as_a_link_card_on_a_board() {
 
 #[test]
 fn a_web_address_stays_text_in_a_design_file_and_with_words_around_it() {
-    let mut design = app(false, Opened::default());
+    let mut design = app(false, Copied::default());
     crate::menus::paste(&mut design, Some(URL), None);
     assert!(cards(design.session.doc().unwrap()).is_empty());
-    let mut board = app(true, Opened::default());
+    let mut board = app(true, Copied::default());
     crate::menus::paste(&mut board, Some(&format!("see {URL}")), None);
     let doc = board.session.doc().unwrap();
     assert!(cards(doc).is_empty());
@@ -69,44 +66,21 @@ fn a_web_address_stays_text_in_a_design_file_and_with_words_around_it() {
 }
 
 #[test]
-fn the_bar_over_one_card_opens_its_page() {
+fn the_bar_over_one_card_copies_its_link() {
     let mut s = Session::new();
     s.execute("file.newBoard", &json!({})).unwrap();
     s.execute("board.link", &json!({"url": URL, "x": 100, "y": 100})).unwrap();
-    let opened = Opened::default();
+    let copied = Copied::default();
     let mut u = crate::layers_drag_tests::Ui::new(s);
-    u.app.services = Box::new(opened.clone());
+    u.app.services = Box::new(copied.clone());
     u.ctx.enable_accesskit();
     u.frame(vec![]);
     let tree = u.frame_output(vec![]).platform_output.accesskit_update.unwrap().nodes;
-    let button = tree.into_iter().map(|(_, n)| n).find(|n| n.label() == Some("Open link")).expect("an Open link button");
+    let button = tree.into_iter().map(|(_, n)| n).find(|n| n.label() == Some("Copy link")).expect("a Copy link button");
     let b = button.bounds().unwrap();
     let at = egui::Pos2::new(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
     u.button(at, true);
     u.button(at, false);
     u.frame(vec![]);
-    assert_eq!(*opened.0.lock().unwrap(), [URL]);
-}
-
-#[test]
-fn the_bar_over_one_card_refreshes_its_preview() {
-    let mut s = Session::new();
-    s.execute("file.newBoard", &json!({})).unwrap();
-    s.execute("board.link", &json!({"url": URL, "x": 100, "y": 100})).unwrap();
-    let [card] = cards(s.doc().unwrap())[..] else { panic!("one link card") };
-    let before = s.doc().unwrap().node(card).unwrap().clone();
-    let mut u = crate::layers_drag_tests::Ui::new(s);
-    u.ctx.enable_accesskit();
-    u.frame(vec![]);
-    let tree = u.frame_output(vec![]).platform_output.accesskit_update.unwrap().nodes;
-    let button = tree.into_iter().map(|(_, n)| n).find(|n| n.label() == Some("Refresh preview")).expect("a Refresh preview button");
-    let b = button.bounds().unwrap();
-    let at = egui::Pos2::new(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
-    u.button(at, true);
-    u.button(at, false);
-    u.frame(vec![]);
-    // It read the page again: with no network here the note says why, and the card is as it was.
-    let note = u.app.ui.toast.as_ref().map(|(m, _)| m.clone()).unwrap_or_default();
-    assert!(note.contains(figcraft_engine::live::NO_WEB), "{note}");
-    assert_eq!(u.app.session.doc().unwrap().node(card), Some(&before));
+    assert_eq!(*copied.0.lock().unwrap(), [URL]);
 }

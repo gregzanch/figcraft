@@ -19,7 +19,6 @@ use crate::theme::Tokens;
 /// live session under which name, the comments and your name.
 #[derive(Clone, Debug)]
 struct People {
-    roster: u64,
     comments: Vec<figcraft_doc::Comment>,
     names: Vec<String>,
     you: String,
@@ -161,16 +160,6 @@ fn still_there(app: &FigApp, (uid, session, id, at): At) -> bool {
     ds.uid == uid && editing && ds.doc.node(id).and_then(|n| n.kind.text()).is_some_and(|t| t.characters.chars().nth(at) == Some('@'))
 }
 
-/// Who is in the live session under which name, as a hash (a rename changes it).
-fn roster(app: &FigApp) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    for (id, p) in &app.session.live().peers {
-        (id, &p.name).hash(&mut h);
-    }
-    h.finish()
-}
-
 /// Bring the picker up to date with the edit.
 fn update(app: &mut FigApp) {
     // A dismissal lasts while its `@` is there in that edit: once it is gone (or the edit ended), a new
@@ -183,7 +172,6 @@ fn update(app: &mut FigApp) {
     let found = query(app).filter(|(at, _)| app.ui.board_mention.dismissed != Some(*at));
     let names = match &found {
         Some((_, q)) => {
-            let roster = roster(app);
             // Who you are now (Your name may have changed in Preferences): your name isn't offered.
             let you = figcraft_engine::cmd::comment::acting_name(&app.session);
             let ds = app.session.ds().ok();
@@ -194,12 +182,11 @@ fn update(app: &mut FigApp) {
             let pick = &mut app.ui.board_mention;
             let same = ds.is_some_and(|d| pick.mentioned.doc.as_ref().is_some_and(|(u, doc)| *u == d.uid && Arc::ptr_eq(doc, &d.doc)));
             let mentions_changed = ds.is_some_and(|d| pick.mentioned.refresh(d.uid, &d.doc));
-            let fresh = !mentions_changed
-                && pick.people.as_ref().is_some_and(|p| p.roster == roster && p.you == you && (same || Some(&p.comments) == comments));
+            let fresh = !mentions_changed && pick.people.as_ref().is_some_and(|p| p.you == you && (same || Some(&p.comments) == comments));
             // Made from the cached names, so a new `@` or a change on the board reads no layer.
             if !fresh && let Ok((names, you)) = figcraft_engine::board::mention_people_with(&app.session, app.ui.board_mention.mentioned.all()) {
                 let comments = comments.cloned().unwrap_or_default();
-                app.ui.board_mention.people = Some(People { roster, comments, names, you });
+                app.ui.board_mention.people = Some(People { comments, names, you });
             }
             app.ui.board_mention.people.as_ref().map(|p| mention_matches(&p.names, q, &p.you)).unwrap_or_default()
         }

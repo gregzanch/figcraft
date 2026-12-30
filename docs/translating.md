@@ -12,7 +12,7 @@ with only a regional catalog reads that one (`pt-PT` → `pt-BR`), and Latin Ame
 Chinese (`zh`, `zh-CN`, `zh-SG`, `zh-Hans`) reads `zh-Hans`; Traditional Chinese (`zh-Hant`,
 `zh-TW`, `zh-HK`, `zh-MO`) reads `zh-Hant`, and an explicit `Hans` (`zh-Hans-TW`) still reads
 Simplified.
-`pref.language {language}` does the same from the CLI, MCP and the control channel.
+`pref.language {language}` does the same from the CLI and MCP.
 
 The catalogs: English (`en`, the source), and Spanish (`es`, with the Latin American overlay
 `es-419`), French (`fr`), German (`de`), Dutch (`nl`), Brazilian Portuguese (`pt-BR`), Korean
@@ -47,8 +47,8 @@ maintainer changes its status.
   `crates/engine/src/error.rs`; `en.toml` has no `[engine]` table, since English comes from the
   engine. The toast wraps the reason in the `[ui]` strings
   ``"command `{command}` is not available right now: {why}"`` and, for a step of a batch,
-  `"step {step}: {why}"`. A key a catalog lacks reads the engine's English; the CLI, MCP and the
-  control channel (`lastError` and the notifications in `ui.inspect` too) always read English.
+  `"step {step}: {why}"`. A key a catalog lacks reads the engine's English; the CLI and MCP
+  always read English.
 - `[meta] name` is the language's own name (the picker shows it untranslated); `[meta] status` marks
   a draft (the Preferences window says so).
 - A **regional overlay** (`es-419.toml`: a code with a region whose language has a catalog) lists

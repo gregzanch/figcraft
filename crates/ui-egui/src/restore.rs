@@ -369,9 +369,7 @@ pub(crate) fn snapshot(app: &FigApp) -> SavedSession {
     let window = |id: u64, geo: &Geometry, ui: &UiState, active: Option<u64>| {
         let open: Vec<(u64, SavedTab)> =
             app.session.docs.iter().filter(|d| wins.of(d.uid) == id).filter_map(|d| Some((d.uid, app.session.saved_tab(d)?))).collect();
-        // Online files still on their way back stay tabs of their windows, in their places (of the
-        // main window, when theirs is gone), and in their groups.
-        let (mut tabs, front, groups) = app.session.saved_window_tabs(open, active, |k| wins.restored(k) == id);
+        let (mut tabs, front, groups) = app.session.saved_window_tabs(open, active);
         tabs.truncate(figcraft_engine::restore::MAX_TABS);
         SavedWindow {
             rect: geo.rect(),
@@ -446,16 +444,6 @@ pub struct Restore {
     next_write: f64,
     /// When (UI clock) the restore under way counts as done (the app's crash guard goes then).
     settles: Option<f64>,
-    /// The tab each restored window (its number in the saved session) showed when it was put
-    /// back: an online file that was in front comes to the front when it arrives only while its
-    /// window still shows that (nobody picked another tab meanwhile).
-    shown: Vec<(usize, Option<u64>)>,
-    /// Restored from the home screen with only online files on their way: the first to arrive
-    /// leaves the home screen.
-    leave_home: bool,
-    /// The main window's tab before this frame's live events: a file that arrives from its
-    /// server is put in front of it, which is undone unless it is to be in front.
-    pub(crate) main_was: Option<u64>,
     /// The screens there are, in pixels with their scales, as the main window's frame last saw
     /// them ([`screens`]).
     pub(crate) screens: Vec<Screen>,
@@ -468,7 +456,6 @@ impl FigApp {
         self.services.restoring(true);
         let _ = self.run("session.restore", json!({}));
         self.ui.home = !self.has_files();
-        self.restore.leave_home = self.ui.home && self.session.restore.joining().next().is_some();
     }
 
     /// The last run's session is on offer (this run started without it).
@@ -482,8 +469,6 @@ impl FigApp {
             "saved": self.session.prefs.session,
             "startOnHome": self.session.prefs.start_on_home,
             "offered": self.restore_offered(),
-            "joining": self.session.restore.joining().count(),
-            "unreachable": self.session.restore.unreachable_tabs().filter(|u| self.session.docs.iter().any(|d| d.uid == u.uid)).count(),
             "monitors": self.monitors,
             "monitorScales": self.monitor_scales,
         })
@@ -491,7 +476,7 @@ impl FigApp {
 }
 
 /// The main window's frame begins: put the windows `session.restore` opened the tabs of where
-/// they were, and restored online files that arrived since into theirs.
+/// they were.
 pub(crate) fn begin(app: &mut FigApp, ctx: &Context) {
     let px = measure(&app.monitors, app.monitors_ppp, ctx.pixels_per_point());
     app.restore.screens = screens(&px, &app.monitor_scales, ctx.pixels_per_point(), ctx.zoom_factor());
@@ -516,55 +501,6 @@ pub(crate) fn begin(app: &mut FigApp, ctx: &Context) {
         }
         app.restore.settles = Some(ctx.input(|i| i.time) + SETTLED_AFTER);
     }
-    if app.session.restore.joining().next().is_none() {
-        app.restore.leave_home = false;
-        if !app.session.restore.retrying() {
-            return;
-        }
-    }
-    for a in app.session.restore_arrivals() {
-        // A file Try again joined goes where its tab is, in front where that tab was.
-        let id = a.replaces.map_or_else(|| app.windows.restored(a.window), |was| app.windows.of(was));
-        let now = if id == 0 { app.restore.main_was } else { shown(app, id) };
-        let left = match a.replaces {
-            Some(was) => Some(Some(was)),
-            None => app.restore.shown.iter().find(|(k, _)| *k == a.window).map(|(_, uid)| *uid),
-        };
-        // Nobody picked another tab there since the restore put it back.
-        let untouched = left.is_some_and(|uid| uid == now);
-        let front = (a.front || a.replaces.is_some()) && untouched;
-        if !(front && id == 0) && shown(app, 0) == Some(a.uid) {
-            let was = app.restore.main_was.and_then(|u| app.session.docs.iter().position(|d| d.uid == u));
-            app.session.active = was.unwrap_or(app.session.active);
-        }
-        crate::windows::take_tabs(app, id, &[a.uid], front.then_some(a.uid));
-        // What the window shows now is the restore's doing, not a pick (the first tab to arrive in
-        // a window showing nothing shows): one in front that arrives later still comes to the front.
-        if untouched {
-            let after = shown(app, id);
-            if id == 0 {
-                app.restore.main_was = after;
-            }
-            if a.replaces.is_none()
-                && let Some(s) = app.restore.shown.iter_mut().find(|(k, _)| *k == a.window)
-            {
-                s.1 = after;
-            }
-        }
-        if std::mem::take(&mut app.restore.leave_home) {
-            app.ui.home = false;
-        }
-        ctx.request_repaint_of(crate::windows::viewport(id));
-    }
-    // One that couldn't be joined says so.
-    if let Some(m) = app.session.message.take() {
-        app.toast(m);
-    }
-}
-
-/// The tab window `id` shows (the main window draws: the session's file is its own).
-fn shown(app: &FigApp, id: u64) -> Option<u64> {
-    if id == 0 { app.session.ds().ok().map(|d| d.uid) } else { app.windows.list.iter().find(|w| w.id == id).and_then(|w| w.active) }
 }
 
 fn apply(app: &mut FigApp, ctx: &Context, placed: Vec<Placed>) {
@@ -574,9 +510,6 @@ fn apply(app: &mut FigApp, ctx: &Context, placed: Vec<Placed>) {
     // A file opened since (one the app was started with) stays in front.
     let active = app.session.ds().ok().map(|d| d.uid);
     let keep_front = active.is_some_and(|a| !placed.iter().any(|p| p.docs.contains(&a)));
-    for w in &mut app.windows.list {
-        w.restored = None;
-    }
     for (k, p) in placed.iter().enumerate() {
         any |= !p.docs.is_empty();
         let geo = Geometry::of(&p.saved, &app.monitors, &app.restore.screens);
@@ -612,26 +545,17 @@ fn apply(app: &mut FigApp, ctx: &Context, placed: Vec<Placed>) {
             panels(&mut app.ui, &p.saved);
             app.session.prefs.panel_widths = (app.ui.left_width, app.ui.right_width);
             crate::windows::take_tabs(app, 0, &p.docs, p.front.filter(|_| !keep_front));
-        } else if one || (p.docs.is_empty() && !app.session.restore.joining().any(|(w, _)| w == k)) {
+        } else if one || p.docs.is_empty() {
             // Its tabs (none open yet) are the main window's.
             crate::windows::take_tabs(app, 0, &p.docs, None);
         } else {
             let mut ui = UiState { title_bar: app.ui.title_bar, ..UiState::default() };
             panels(&mut ui, &p.saved);
             let id = crate::windows::push(app, ui, geo);
-            if let Some(w) = app.windows.list.last_mut() {
-                w.restored = Some(k);
-            }
             crate::windows::take_tabs(app, id, &p.docs, p.front);
         }
     }
     app.windows.set_focused(0);
-    // A file opened since (`keep_front`) stays in front of the main window when others arrive.
-    app.restore.shown = (0..placed.len())
-        .map(|k| (k, app.windows.restored(k)))
-        .filter(|(_, id)| *id != 0 || !keep_front)
-        .map(|(k, id)| (k, shown(app, id)))
-        .collect();
     if any {
         app.ui.home = false;
     }

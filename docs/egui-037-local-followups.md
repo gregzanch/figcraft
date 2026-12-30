@@ -1,5 +1,11 @@
 # egui 0.37 local implementation — stage 1 notes and follow-ups
 
+> **Upstream's record.** This page comes from upstream FigCraft and is kept for the parts that still
+> apply. Whatever it says about live sessions, servers, online sharing, team libraries, plugin
+> directories, plugin web requests, link previews, the in-app agent, the control channel, font and
+> icon downloads, links opened in the browser or update checks describes features this version doesn't have:
+> see [offline.md](offline.md).
+
 Current candidate font pin: `37827adc41fd165f9a9234ac40f94dbad353aa69` restores the complete prior Latin catalog
 alongside the migration fallbacks. Central font tests and license checks passed;
 publication is pending approval. Managed run `egui037-figcraft-latin-ci-20261025-0711`

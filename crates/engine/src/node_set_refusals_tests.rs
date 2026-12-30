@@ -117,27 +117,42 @@ fn a_missing_familys_warning_follows_the_style_its_text_ends_up_in() {
 }
 
 #[test]
-fn a_font_family_that_isnt_installed_says_so_and_where_to_get_it() {
+fn a_font_family_that_isnt_installed_says_so() {
     figcraft_text::scan_system_fonts();
     let mut s = Session::new();
     let create = |s: &mut Session, family: &str| ex(s, "node.create", json!({"type": "text", "text": "Hi", "props": {"fontFamily": family}}));
-    // No source has it: the warning says so, from `node.create` and from `node.set` alike, and the
+    // The warning says so, from `node.create` and from `node.set` alike, and the
     // family is kept (a file may need a font this computer lacks).
     let out = create(&mut s, "Robotoo 7f3a");
     let w = out["warnings"][0].as_str().unwrap();
-    assert!(w.contains("Robotoo 7f3a") && w.contains("isn't installed") && w.contains("No font source"), "{w}");
+    assert!(w.contains("Robotoo 7f3a") && w.contains("isn't installed") && w.contains("Install it on this computer"), "{w}");
     let t = id(&out["id"]);
     let out = ex(&mut s, "node.set", json!({"ids": [t], "props": {"fontFamily": "Robotoo 7f3b"}}));
     let w = out["warnings"][0].as_str().unwrap();
-    assert!(w.contains("Robotoo 7f3b") && w.contains("No font source"), "{w}");
+    assert!(w.contains("Robotoo 7f3b") && w.contains("Install it on this computer"), "{w}");
     assert_eq!(s.doc().unwrap().node(t).unwrap().kind.text().unwrap().spans()[0].2.font_family, "Robotoo 7f3b");
-    // A family the font store has names its source and the download, which waits for the user to
-    // allow downloads (the tests' store never has them on).
-    if let Some(family) = crate::fonts::downloadable("").into_iter().next() {
-        let w = create(&mut s, &family)["warnings"][0].as_str().unwrap().to_string();
-        let src = crate::fonts::source(&family).unwrap();
-        assert!(w.contains(&src) && w.contains("font.download") && w.contains("ask the user"), "{w}");
+    // An installed family says nothing.
+    if let Some(family) = figcraft_text::family_names().into_iter().next() {
+        assert!(create(&mut s, &family).get("warnings").is_none());
     }
+}
+
+#[test]
+fn a_font_family_that_isnt_installed_says_so_and_what_to_do() {
+    figcraft_text::scan_system_fonts();
+    let mut s = Session::new();
+    let create = |s: &mut Session, family: &str| ex(s, "node.create", json!({"type": "text", "text": "Hi", "props": {"fontFamily": family}}));
+    // The warning says so, from `node.create` and from `node.set` alike, and the family is kept (a
+    // file may need a font this computer lacks). Nothing offers to fetch it.
+    let out = create(&mut s, "Robotoo 7f3a");
+    let w = out["warnings"][0].as_str().unwrap();
+    assert!(w.contains("Robotoo 7f3a") && w.contains("isn't installed") && w.contains("Install it on this computer"), "{w}");
+    assert!(!w.contains("download"), "{w}");
+    let t = id(&out["id"]);
+    let out = ex(&mut s, "node.set", json!({"ids": [t], "props": {"fontFamily": "Robotoo 7f3b"}}));
+    let w = out["warnings"][0].as_str().unwrap();
+    assert!(w.contains("Robotoo 7f3b") && w.contains("Install it on this computer"), "{w}");
+    assert_eq!(s.doc().unwrap().node(t).unwrap().kind.text().unwrap().spans()[0].2.font_family, "Robotoo 7f3b");
     // An installed family says nothing.
     if let Some(family) = figcraft_text::family_names().into_iter().next() {
         assert!(create(&mut s, &family).get("warnings").is_none());

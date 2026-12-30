@@ -3,7 +3,6 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-bash packaging/server/install-test.sh
 if grep -rniE 'photoshop|psd|photocraft|vectorcraft|illustrator|adobe|figma' packaging/ .github/ \
     --exclude=packaging-lint.yml --exclude=check-app-specific.sh; then
   echo "::error::package metadata mentions another product (see above)" >&2
@@ -95,5 +94,7 @@ for name in ("ai.storyteller.figcraft.yml", "ai.storyteller.figcraft.bundle.yml"
     manifests.append(manifest)
 for key in ("runtime", "runtime-version", "sdk", "finish-args"):
     assert manifests[0][key] == manifests[1][key], f"Flatpak manifests disagree on {key}"
+for arg in manifests[0]["finish-args"]:
+    assert arg != "--share=network" and "org.freedesktop.Flatpak" not in arg, f"the Flatpak grants {arg}"
 print("FigCraft package identity ok")
 PYEOF

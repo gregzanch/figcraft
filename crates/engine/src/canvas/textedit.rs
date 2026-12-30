@@ -144,7 +144,6 @@ pub fn begin(s: &mut Session, id: NodeId, caret: Option<usize>, created: bool) -
     hold_session(ds);
     ds.selection = vec![id];
     ds.revision += 1;
-    s.live_text_notice(id);
     Ok(())
 }
 

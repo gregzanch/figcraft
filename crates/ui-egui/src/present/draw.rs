@@ -40,10 +40,6 @@ pub(super) fn draw(p: &mut Presenter, painter: &egui::Painter, ctx: &egui::Conte
                 let from_rect = from_rect.translate(off(from_frame_rect, f.from_off));
                 let to_rect = to_rect.translate(off(l.screen, f.to_off));
                 let tint = Color32::WHITE.gamma_multiply(f.to_alpha);
-                let visible = clip.clip_rect().intersect(to_rect);
-                if tint.a() > 0 && visible.is_positive() && !(f.from_on_top && from_rect.contains_rect(visible)) {
-                    p.visible_frame = Some(p.current);
-                }
                 let draw_from = |p: &egui::Painter| {
                     if f.from_alpha > 0.0 {
                         p.image(ft.tex.id(), from_rect, uv, Color32::WHITE.gamma_multiply(f.from_alpha));
@@ -93,9 +89,6 @@ pub(super) fn draw(p: &mut Presenter, painter: &egui::Painter, ctx: &egui::Conte
         let detail = detail.map(|d| (sized(l.place.rect(d.bounds).translate(shift), &d.tex, ppp), d));
         let hole = detail.as_ref().map(|(r, _)| l.clip.intersect(*r));
         let whole = sized(base.translate(shift), &to.tex, ppp);
-        if on_clip.clip_rect().intersect(whole).is_positive() {
-            p.visible_frame = Some(p.current);
-        }
         for part in base_parts(l.clip, hole) {
             painter.with_clip_rect(part).image(to.tex.id(), whole, uv, Color32::WHITE);
         }
@@ -194,9 +187,6 @@ fn smart_frame(p: &mut Presenter, painter: &egui::Painter, ctx: &egui::Context, 
         let clip = painter.with_clip_rect(l.screen);
         let rect = l.place.rect(b);
         clip.image(tex.id(), rect, uv, Color32::WHITE);
-        if e > 0.0 && clip.clip_rect().intersect(rect).is_positive() {
-            p.visible_frame = Some(p.current);
-        }
         drawn = true;
     }
     #[cfg(not(target_arch = "wasm32"))]

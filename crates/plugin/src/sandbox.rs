@@ -3,9 +3,9 @@
 //! no file system, network, clock or randomness.
 //!
 //! # ABI (version 13; version 1 is the first seven imports, version 2 adds panels and settings,
-//! version 3 widgets, version 4 `save_file`, version 9 `http_request`; versions 10–12 add no
-//! import: panel images that call the plugin back, team libraries, requests that send data;
-//! version 13 `widget_timer`)
+//! version 3 widgets, version 4 `save_file`, version 10 panel images that call the
+//! plugin back, with no import of its own; what versions 9, 11 and 12 added needs the network, which
+//! this FigCraft doesn't give; version 13 `widget_timer`)
 //!
 //! The module exports its `memory` and `figcraft_run(input_len: i32) -> i32`. Host functions are
 //! imported from the module `figcraft`; strings are UTF-8 `(ptr, len)` pairs in the plugin's memory.
@@ -26,7 +26,6 @@
 //! | `setting_delete` | `(key_ptr, key_len)` | Forgets a setting. |
 //! | `widget_render` | `(ptr, len) -> i32` | Draws the widget being called back: a [`WidgetRender`] as JSON. 1: invalid, the reply says why. |
 //! | `save_file` | `(name_ptr, name_len, mime_ptr, mime_len, data_ptr, data_len) -> i32` | Offers a file to save (needs `permissions.saveFile`). The host asks the user where it goes; the plugin never gets a path. 0: accepted, 1: refused, the reply says why. |
-//! | `http_request` | `(ptr, len) -> i32` | Requests a web address the manifest allows (`permissions.network`): `{"url", "method"}` as JSON, and from API 12 `headers` (`{name: value}`) and `body` (text) or `bodyBase64`. 0: the reply holds the response JSON; 1: refused or failed, the reply says why. |
 //! | `widget_timer` | `(ptr, len) -> i32` | Asks for the widget being called back to be called back again later: a [`WidgetTimer`] as JSON. 1: invalid or too many, the reply says why. |
 //!
 //! When `figcraft_run` starts, the reply holds the input JSON (`input_len` bytes):
@@ -67,7 +66,6 @@ const IMPORTS: &[(&str, usize, usize)] = &[
     ("setting_delete", 2, 0),
     ("widget_render", 2, 1),
     ("save_file", 6, 1),
-    ("http_request", 2, 1),
     ("widget_timer", 2, 1),
 ];
 
@@ -155,10 +153,6 @@ pub trait Host {
     fn save_file(&mut self, _name: &str, _mime: &str, _data: &[u8]) -> Result<(), String> {
         Err("saving files isn't available here".into())
     }
-    /// Make the web request `request` (`{"url", "method"}` JSON): the response JSON, or why not.
-    fn http(&mut self, _request: &str) -> Result<String, String> {
-        Err("network requests aren't available here".into())
-    }
 }
 
 /// What a run asked of the panel.
@@ -199,7 +193,6 @@ enum Request {
     SettingSet(String, String),
     SettingDelete(String),
     SaveFile(String, String, Vec<u8>),
-    Http(String),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -245,7 +238,6 @@ impl State {
     fn answer(&mut self, host: &mut dyn Host, request: Request) -> Option<i32> {
         match request {
             Request::Call(cmd, params) => Some(self.status(host.call(&cmd, &params))),
-            Request::Http(req) => Some(self.status(host.http(&req))),
             Request::Selection => Some(self.set_reply(host.selection().into_bytes())),
             Request::Log(line) => {
                 host.log(&line);
@@ -672,12 +664,6 @@ fn linker(engine: &Engine) -> Result<Linker<State>, PluginError> {
         }
         let data = read_bytes(&mut c, dp, dl)?;
         Err(ask(&mut c, Request::SaveFile(name, mime, data)))
-    })
-    .map_err(err)?;
-    l.func_wrap(IMPORT_MODULE, "http_request", |mut c: Ctx<'_>, ptr: i32, len: i32| -> Result<i32, wasmi::Error> {
-        charge(&mut c)?;
-        let req = read_str(&mut c, ptr, len)?;
-        Err(ask(&mut c, Request::Http(req)))
     })
     .map_err(err)?;
     Ok(l)

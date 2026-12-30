@@ -76,7 +76,6 @@ jobs:
       # Combined Latin presentation and core UI catalog. Required web builds enforce
       # Inter Regular/SemiBold and Noto Sans Georgian Regular after asset-policy filtering.
       craft-fonts-ref: 24784f1552471dad877558495d2f3acfc50430c5
-      has-server: true
       # The browser has no system fonts: without craft-fonts the web build can't draw text (#885).
       # crates/text/build.rs keeps the web allowlist small (Inter and Georgian).
       web-craft-fonts: true
@@ -100,7 +99,6 @@ jobs:
       AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
       AZURE_CERT_PROFILE: ${{ secrets.AZURE_CERT_PROFILE }}
       LINUX_SIGNING_KEY: ${{ secrets.LINUX_SIGNING_KEY }}
-      ARTCRAFT_SERVICES_DISPATCH_TOKEN: ${{ secrets.ARTCRAFT_SERVICES_DISPATCH_TOKEN }}
   flatpak-oci:
     if: github.event_name == 'release' || inputs.flatpak-oci-tag != ''
     permissions:

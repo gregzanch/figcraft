@@ -526,7 +526,7 @@ fn link_to_libraries(doc: Document, libraries: &[String], out: &str, strict: boo
     let mut s = Session::with_document(doc);
     let mut ids = Vec::new();
     for path in libraries {
-        // A library file, not a server link: a conversion contacts no server.
+        // A library is a file: a link of any other kind is refused by its name.
         if ext(path) != "figcraft" {
             return Err(CliError::Usage(format!("--library {path}: a library is a .figcraft file")));
         }

@@ -2,7 +2,7 @@
 //! own file functions.
 //!
 //! The crate installs `request`, `execute`, `commands`, `docInspect`, `uiInspect` and `screenshot`
-//! over the same JSON methods as the desktop control server (`docs/control-protocol.md`), as
+//! over the JSON methods of the app (`docs/control-protocol.md`), as
 //! promises with a timeout, so an agent driving FigCraft in a browser tab (or an `<iframe>` in
 //! another app) uses the same commands as the CLI and the MCP server:
 //!

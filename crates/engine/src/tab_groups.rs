@@ -262,16 +262,12 @@ fn set(s: &mut Session, p: &Value) -> Result<Value> {
         g.folded = !g.folded;
     }
     let g = g.clone();
-    // Its files still reconnecting keep it as it is now.
-    s.restore.group_changed(&g);
     Ok(group_json(s, &g))
 }
 
 fn ungroup(s: &mut Session, p: &Value) -> Result<Value> {
     let id = group_id(s, "tabGroup.ungroup", p)?;
     s.tab_groups.list.retain(|g| g.id != id);
-    // Its files still reconnecting after a restart don't bring it back either.
-    s.restore.leave_group(id);
     list(s)
 }
 

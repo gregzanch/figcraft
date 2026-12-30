@@ -17,8 +17,9 @@ fn the_link_at_the_caret_goes_to_the_ui_and_only_a_web_or_mail_link() {
     s.execute("text.edit.begin", &json!({"id": t, "caret": 6})).unwrap();
     let r = s.execute("text.openLink", &json!({})).unwrap();
     assert_eq!(r["url"], "https://example.com/docs");
-    let req = s.ui_requests.iter().find(|r| r.kind == "open.url").expect("a UI request to open it");
+    let req = s.ui_requests.iter().find(|r| r.kind == "link.copy").expect("a UI request to copy it");
     assert_eq!(req.data["url"], "https://example.com/docs");
+    assert!(s.ui_requests.iter().all(|r| r.kind != "open.url"), "nothing is opened");
     assert!(s.ds().unwrap().text_edit.is_some(), "still editing");
     // Right after the link's last char the caret still counts as on it; before its start it doesn't.
     s.execute("text.edit.caret", &json!({"index": 12})).unwrap();

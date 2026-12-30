@@ -1,7 +1,7 @@
 # figcraft-cli
 
 FigCraft without a window: inspect, export, convert and render documents, run command scripts, list
-commands, serve MCP, publish plugins and code connect mappings, and measure performance. Build it with
+commands, serve MCP, publish code connect mappings into a design file, and measure performance. Build it with
 `cargo build --release -p figcraft-cli` (binary `target/release/figcraft-cli`).
 
 Follows [RFC-0018](https://github.com/storytold/craft-contrib/blob/main/rfcs/0018-cli-conventions.md),
@@ -12,8 +12,8 @@ the flags; this page explains what they do.
 0. So does `--help` or `-h` after a subcommand (`figcraft-cli mcp --help`), even after a mistake on
 the same line. `--version` (or `-V`, also after a subcommand) prints the version. Bad arguments are usage errors, caught
 before any work starts: an option the subcommand doesn't take, an option given twice (only the
-automation roots and `convert --library` repeat), a missing or bad value (`--scale 0`, `--format bmp`, `--attach nope`)
-and `mcp --attach` with automation roots. They print `error: …` on stderr and exit with code 2.
+automation roots and `convert --library` repeat), a missing or bad value (`--scale 0`, `--format bmp`)
+and `mcp` without its automation roots. They print `error: …` on stderr and exit with code 2.
 Failures exit with 1. The CLI never panics on input.
 
 A value that starts with `-` is written with `=`, for example `--filter=--json`, so an option never
@@ -32,8 +32,7 @@ mean it. `--in-place` with a different output file is a usage error too. `connec
 saves into the design file by design, as described below.
 
 Environment variables are declared on their flags, so `--help` shows them: `--no-system-fonts`
-reads `FIGCRAFT_NO_SYSTEM_FONTS` and `plugin publish --key` reads `FIGCRAFT_SERVER_KEY` (its value
-is never shown in help or in errors). A blank variable counts as unset. The flag wins over the
+reads `FIGCRAFT_NO_SYSTEM_FONTS`. A blank variable counts as unset. The flag wins over the
 variable. No destructive flag has an environment fallback.
 
 Still as before, and a known gap against the RFC:
@@ -65,7 +64,7 @@ The directory contains completions for five shells:
 | Zsh | `_figcraft-cli` |
 
 It also contains `figcraft-cli.1` and one man page per subcommand, including nested commands such
-as `figcraft-cli-plugin-publish.1`. For example, `man target/cli-docs/figcraft-cli-export.1` shows
+as `figcraft-cli-connect-publish.1`. For example, `man target/cli-docs/figcraft-cli-export.1` shows
 the export subcommand's options. Generating these files doesn't install them: the Linux packages (tar, deb, rpm) put the man pages
 in `/usr/share/man/man1` and the Bash, Zsh and Fish completions in the shells' system directories
 (the deb also links the Zsh one into Debian's `vendor-completions`), and the FreeBSD package
@@ -121,10 +120,7 @@ On macOS, fonts activated through Adobe Fonts are read where Creative Cloud keep
 (`~/Library/Application Support/Adobe/CoreSync/plugins/livetype`), so they're available while
 they're active there. Files without an extension are read when they start like a font file.
 
-The collaboration server is a binary of its own, `figcraft-server` (`cargo build --release -p
-figcraft-server`): it keeps files with share links and serves their live sessions, and its
-`key`, `files`, `links`, `reports`, `block-ip` and `check` subcommands manage them (a server can
-be open to the public: [server.md](server.md#running-a-public-server)). See [server.md](server.md).
+The CLI makes no network connection ([offline.md](offline.md)).
 
 ## Subcommands
 
@@ -350,7 +346,7 @@ Runs commands in a headless session (a new document, or `--in`), printing one JS
 ```
 
 The script groups document edits into **one undo step**, like running the same commands through
-`command.batch` (the MCP tool `batch`, the control channel, and plugins). A step key
+`command.batch` (the MCP tool `batch`). A step key
 other than `command`, `params` and `as`, or a parameter the command's doc (`figcraft-cli commands ID`)
 doesn't list, fails the script with an error naming it (`ids` and `id` are always taken). A step named
 with `"as"` can be used by later steps: `{"$ref": "name"}` in a step's params is the `id` in that
@@ -422,7 +418,7 @@ figcraft-cli run export-motion.json --in app.figcraft
 ### Confining a run: `--automation-read-root DIR` / `--automation-write-root DIR`
 
 `info`, `diff`, `export`, `convert`, `render` and `run` take these two flags, with the same meaning they
-have on [`mcp`](#mcp---attach-port---automation-read-root-dir---automation-write-root-dir): each is
+have on [`mcp`](#mcp---automation-read-root-dir---automation-write-root-dir): each is
 repeatable, each folder must exist, and together they confine every file that subcommand touches.
 Reads are allowed inside a read or write root, writes only inside a write root, and everything else
 is refused — so a run given only a read root cannot write at all. Without either flag a subcommand
@@ -453,52 +449,21 @@ do: up to 10 matches are shown with their parameters, more as one line each (id 
 `--all` shows every command with its parameters, and `--json` the same for machines (both filter by
 id, label and parameter docs).
 
-### `mcp [--headless | --attach PORT | --when-closed launch|headless|error] [--automation-read-root DIR]… [--automation-write-root DIR]… [--automation-allow-server URL]…`
+### `mcp --automation-read-root DIR… --automation-write-root DIR…`
 
-Serve MCP on stdio, in one of two setups ([mcp.md › Set up](mcp.md#set-up)). In the open window:
-turn on agents for FigCraft (Preferences › Integrations › AI agents… › Let AI agents use this window; with the
-Craft suite's `AI-MCP` flag, the ArtCraft Launcher's *Settings › AI agents* switch instead) and
-register `figcraft-cli mcp --automation-read-root DIR --automation-write-root DIR`, with roots that
-hold FigCraft's agent folders (a call reaches the window only while they do), which finds the window
-through the `agent-connection.json` it publishes in its settings folder; while FigCraft is closed it follows the saved *When FigCraft is
-closed* setting (start it by default), which `--when-closed` overrides. Without a window:
-`figcraft-cli mcp --headless --automation-read-root DIR --automation-write-root DIR`, a session
-confined to those folders; `mcp` without `--headless` runs this way too when agents are off as it
-starts (it picks its route once, at start). Every route but `--attach` refuses to start without both
-roots. `--attach` (deprecated, still works for now) drives a running app
-started with `figcraft --control PORT`, reading that port's token file. The automation roots (each repeatable; existing
-folders) confine the files the agent's calls read (inside a read or write root) and write (inside a
-write root); everything else is refused ([mcp.md › Confining file access](mcp.md#confining-file-access)).
-Headless MCP requires both
-`--automation-read-root` and `--automation-write-root`; `--attach` uses the attached app's roots
-instead.
-They apply to the headless session only, and that is why `--attach` refuses them: an attached server
-is confined by the app it attaches to, from the flags that app was started with. With `--attach`,
-`--timeout SECONDS` (1–600, default 60) is how long the app may take over each request. The headless
-session can join a shared file on an explicitly allowed server with `--automation-allow-server
-wss://host/` (the agent needs the file's edit link; for a session an app hosts with its own certificate,
-`wss://host:port/?cert=PIN` with the pin from its link), and publish or share its open file there
-(`collab.publish`, `collab.share`; the server key, if one is needed, goes in the publish address, not
-the flag). That flag only permits those commands, to the named server. Other network commands remain disabled; without
-the flag, all network commands remain disabled as well. See [Confining file access](mcp.md#confining-file-access).
-The one-shot `run` has no network link.
+Serve MCP on stdio: a headless session, with no window, no port and no connection to the open app
+([mcp.md › Set up](mcp.md#set-up)). The program that starts it talks to it through its standard input
+and output. Both flags are required (each repeatable; existing folders). They confine the files the
+agent's calls read (inside a read or write root) and write (inside a write root); everything else is
+refused ([mcp.md › Confining file access](mcp.md#confining-file-access)). `--headless`, from
+configurations written for other versions, is accepted and changes nothing.
 
-The desktop app's own command line is `figcraft [--control PORT] [--fresh] [files…]
-[figcraft://join?…]`: files and an invite link open in front of the windows and tabs from last
-time, which open again by themselves (unless Preferences ▸ General ▸ Start on the Home screen); `--fresh`
-starts without them once (`session.restore` still brings them back in that run). Holding Shift
-while the app starts does the same as `--fresh`: the Home screen opens, with Restore last session
-on offer. The key is read on Windows, macOS and X11; on Wayland the app can't tell whether it is
-held and starts as usual.
-
-### `plugin publish <folder> --server ws://host:port/[?key=KEY] [--key KEY]`
-
-Publishes a plugin folder (`figcraft-plugin.json`, the module its `main` names, an optional `assets/`
-folder) to a `figcraft-server`'s plugin directory as a new version, and prints its name, version,
-size and SHA-256. The server's key comes from the address, from `--key` or, better, from the
-`FIGCRAFT_SERVER_KEY` environment variable (it then stays out of the shell history and process
-lists); it is never printed. The bundle is checked before it is sent and again by the server. See
-[plugins.md](plugins.md#plugin-directories).
+The desktop app's own command line is `figcraft [--fresh] [files…]`: files open in front of the
+windows and tabs from last time, which open again by themselves (unless Preferences ▸ General ▸
+Start on the Home screen); `--fresh` starts without them once (`session.restore` still brings them
+back in that run). Holding Shift while the app starts does the same as `--fresh`: the Home screen
+opens, with Restore last session on offer. The key is read on Windows, macOS and X11; on Wayland the
+app can't tell whether it is held and starts as usual.
 
 ### `connect publish <file.figcraft> [--mappings FILE] [--dry-run]`
 

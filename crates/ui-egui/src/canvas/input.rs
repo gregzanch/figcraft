@@ -287,7 +287,7 @@ fn zoom_or_scroll(app: &mut FigApp, pos: Pos2, zoom_delta: f32, scroll: egui::Ve
     }
 }
 
-/// The canvas of an embed ([`crate::view_only`]): only looking around. The wheel, pinches and
+/// The canvas while it is only looked around in (Simplify showing its points). The wheel, pinches and
 /// scrolls zoom and pan as on any canvas, and a drag with any button pans; nothing reaches the
 /// tools, so nothing is selected, edited or opens a menu.
 pub(super) fn navigate(app: &mut FigApp, ui: &Ui, resp: &egui::Response) {

@@ -219,7 +219,7 @@ pub struct TextEdit {
     /// and caret moves; this token changes only when editing is started again, so an IME
     /// context is never silently inherited by a replaced target that reuses the same node.
     ///
-    /// It is deliberately not serialized: current consumers only inspect a live session. A
+    /// It is deliberately not serialized: current consumers only inspect the running app. A
     /// serialized `TextEdit` restored from data would get zero here, so it must not be restored
     /// into a live editor without minting (or otherwise invalidating) a new session.
     #[serde(default, skip_serializing)]
@@ -317,7 +317,7 @@ pub struct DocState {
     /// When it does, the canvas fits the selection rather than the page: a join link named a layer
     /// to open on (`&node=`), selected before the canvas had its size.
     pub fit_selection_when_sized: bool,
-    /// Emotes showing on the board or file, yours and others' in its live session (not saved).
+    /// Emotes showing on the board or file (not saved).
     pub emotes: Vec<crate::board::EmoteBurst>,
 }
 

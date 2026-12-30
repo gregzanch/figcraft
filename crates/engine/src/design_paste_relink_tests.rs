@@ -803,19 +803,6 @@ fn a_file_key_is_read_from_the_clipboard_metadata_only_when_it_is_sound() {
 }
 
 #[test]
-fn selected_render_ids_are_bounded_numeric_source_ids() {
-    let read = |records: &str| {
-        let wrapper = format!("<span>(figmeta){}(/figmeta)</span>", B64.encode(json!({"fileKey":"Copy123","selectedNodeData":records}).to_string()));
-        crate::cmd::edit::design_clipboard_metadata(&wrapper).unwrap().selected_nodes
-    };
-    assert_eq!(read("4:27|4|0|0"), ["4:27"]);
-    assert_eq!(read("4:27|4|0|0;3:20|4|0|0"), ["4:27", "3:20"]);
-    for invalid in ["4:27|4|0", "0:0|0|0|0", "4:27&version=x|4|0|0", "4:27|4|x|0", "4294967296:1|4|0|0"] {
-        assert!(read(invalid).is_empty());
-    }
-}
-
-#[test]
 fn overlapping_recovered_definitions_have_one_parent_per_child() {
     use figcraft_doc::{Document, PropDef};
     use std::collections::BTreeMap;

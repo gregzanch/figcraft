@@ -6,7 +6,7 @@ use figcraft_engine::board::{stack_of, stack_stickies};
 use serde_json::json;
 
 use crate::board_ui_tests::{board, click, select};
-use crate::live_tests::{flat, has_text, text_center};
+use crate::test_view::{flat, has_text, text_center};
 
 fn layout(u: &crate::layers_drag_tests::Ui, k: NodeId) -> Option<StackLayout> {
     match u.app.session.doc().unwrap().node(k)?.board {

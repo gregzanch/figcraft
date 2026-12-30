@@ -934,20 +934,13 @@ pub fn bound_field(ui: &mut Ui, id: Id, lead: Lead, rect: Rect, name: &str) -> O
 /// A text field that commits on Enter / focus loss. Returns the new text when committed.
 pub fn text_field(ui: &mut Ui, id: Id, value: &str, width: f32, placeholder: &str) -> Option<String> {
     let (rect, _) = ui.allocate_exact_size(vec2(width, FIELD_H), Sense::hover());
-    text_field_in(ui, id, value, rect, placeholder, placeholder, false)
+    text_field_in(ui, id, value, rect, placeholder, placeholder)
 }
 
 /// [`text_field`] without a placeholder, named `name` for screen readers (its label is beside it).
 pub fn text_field_named(ui: &mut Ui, id: Id, value: &str, width: f32, name: &str) -> Option<String> {
     let (rect, _) = ui.allocate_exact_size(vec2(width, FIELD_H), Sense::hover());
-    text_field_in(ui, id, value, rect, "", name, false)
-}
-
-/// [`text_field_named`] for a secret (a server key): it shows dots, typing included, and screen
-/// readers hear dots too.
-pub fn secret_field_named(ui: &mut Ui, id: Id, value: &str, width: f32, name: &str) -> Option<String> {
-    let (rect, _) = ui.allocate_exact_size(vec2(width, FIELD_H), Sense::hover());
-    text_field_in(ui, id, value, rect, "", name, true)
+    text_field_in(ui, id, value, rect, "", name)
 }
 
 /// A multi-line text field across the panel (descriptions, notes) that commits when it loses
@@ -1164,7 +1157,7 @@ fn multiline_in(ui: &mut Ui, id: Id, value: &str, hint: &str, rows: usize, font:
 pub fn combo_field(ui: &mut Ui, id: Id, value: &str, width: f32, options: &[String]) -> Option<String> {
     let t = Tokens::get(ui.ctx());
     let (rect, _) = ui.allocate_exact_size(vec2(width, FIELD_H), Sense::hover());
-    let mut out = text_field_in(ui, id, value, rect, "", "", false);
+    let mut out = text_field_in(ui, id, value, rect, "", "");
     // The chevron sits on top of the field's right end.
     let chev = Rect::from_min_max(pos2(rect.max.x - 18.0, rect.min.y), rect.max);
     let resp = ui.interact(chev, id.with("menu"), Sense::click());
@@ -1185,15 +1178,14 @@ pub fn combo_field(ui: &mut Ui, id: Id, value: &str, width: f32, options: &[Stri
 }
 
 /// [`text_field`] drawn into `rect`; `name` names it for screen readers.
-fn text_field_in(ui: &mut Ui, id: Id, value: &str, rect: Rect, placeholder: &str, name: &str, secret: bool) -> Option<String> {
+fn text_field_in(ui: &mut Ui, id: Id, value: &str, rect: Rect, placeholder: &str, name: &str) -> Option<String> {
     cancel_retargeted_field_save(ui, id);
     let t = Tokens::get(ui.ctx());
     let editing_id = id.with("editing");
     let owner_id = id.with("owner_sel");
     let (mut editing, cur_snap) = sync_text_field_owner(ui, id, value);
     let resp = ui.interact(rect, id.with("click"), field_sense(editing.is_some()));
-    let shown = if secret { std::borrow::Cow::Owned("•".repeat(value.chars().count())) } else { std::borrow::Cow::Borrowed(value) };
-    a11y::text(&resp, name, &shown);
+    a11y::text(&resp, name, value);
     ui.painter().rect_filled(rect, CornerRadius::same(5), t.field);
     if editing.is_some() {
         ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0, t.focus), StrokeKind::Inside);
@@ -1215,7 +1207,7 @@ fn text_field_in(ui: &mut Ui, id: Id, value: &str, rect: Rect, placeholder: &str
     let mut out = None;
     match editing {
         Some(mut text) => {
-            let r = field_editor(ui, rect, id.with("te"), &mut text, "", secret);
+            let r = field_editor(ui, rect, id.with("te"), &mut text, "");
             a11y::own_focus(&r);
             keep_focus(&r, started);
             crate::shortcuts::release_field_for_save(&r);
@@ -1235,13 +1227,12 @@ fn text_field_in(ui: &mut Ui, id: Id, value: &str, rect: Rect, placeholder: &str
             }
         }
         None => {
-            let (s, col) = if value.is_empty() { (placeholder, t.text_tertiary) } else { (&*shown, t.text) };
-            // Long text ends in an ellipsis inside the field; hovering shows the whole value (not
-            // of a secret one: that is a key).
+            let (s, col) = if value.is_empty() { (placeholder, t.text_tertiary) } else { (value, t.text) };
+            // Long text ends in an ellipsis inside the field; hovering shows the whole value.
             let fitted = elide(ui, s, rect.width() - 16.0);
             let painter = ui.painter().with_clip_rect(rect.shrink2(vec2(8.0, 0.0)));
             painter.text(pos2(rect.min.x + 8.0, rect.center().y), Align2::LEFT_CENTER, &fitted, regular(11.0), col);
-            if fitted != s && !secret && !value.is_empty() {
+            if fitted != s && !value.is_empty() {
                 resp.on_hover_text(value);
             }
         }
@@ -1250,23 +1241,22 @@ fn text_field_in(ui: &mut Ui, id: Id, value: &str, rect: Rect, placeholder: &str
 }
 
 /// The editor inside a field's `rect`: one line of text in the field's font, without a frame of
-/// its own (the field draws it), showing `hint` while empty; `password` shows dots. Its text sits
+/// its own (the field draws it), showing `hint` while empty. Its text sits
 /// in the middle of `rect`, so give it the field's whole height: the theme's least height for an
 /// editor is more than a line of text, and in a box of one line's height the text hangs below the
 /// middle (#1703).
-pub(crate) fn field_editor(ui: &mut Ui, rect: Rect, id: Id, text: &mut String, hint: &str, password: bool) -> Response {
-    field_editor_aligned(ui, rect, id, text, hint, password, Align2::LEFT_CENTER)
+pub(crate) fn field_editor(ui: &mut Ui, rect: Rect, id: Id, text: &mut String, hint: &str) -> Response {
+    field_editor_aligned(ui, rect, id, text, hint, Align2::LEFT_CENTER)
 }
 
 /// [`field_editor`] with its text (and hint) at `align`.
-fn field_editor_aligned(ui: &mut Ui, rect: Rect, id: Id, text: &mut String, hint: &str, password: bool, align: Align2) -> Response {
+fn field_editor_aligned(ui: &mut Ui, rect: Rect, id: Id, text: &mut String, hint: &str, align: Align2) -> Response {
     let t = Tokens::get(ui.ctx());
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(8.0, 0.0))));
     let r = child.add(
         egui::TextEdit::singleline(text)
             .id(id)
             .frame(egui::Frame::NONE)
-            .password(password)
             .align(align)
             .font(regular(11.0))
             .hint_text(egui::RichText::new(hint).font(regular(11.0)).color(t.text_tertiary))
@@ -1288,7 +1278,7 @@ pub(crate) fn search_box(ui: &mut Ui, field: Rect, id: Id, text: &mut String, hi
     icons::paint(ui.painter(), glass, Icon::Search, t.icon_secondary);
     let editor = flip_rect(rtl, field, Rect::from_min_max(pos2(field.min.x + 16.0, field.min.y), field.max));
     let align = if rtl { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER };
-    let r = field_editor_aligned(ui, editor, id, text, hint, false, align);
+    let r = field_editor_aligned(ui, editor, id, text, hint, align);
     if r.has_focus() {
         ui.painter().rect_stroke(field, CornerRadius::same(5), Stroke::new(1.0, t.focus), egui::StrokeKind::Inside);
     }
@@ -1302,7 +1292,7 @@ pub fn text_input(ui: &mut Ui, id: Id, text: &mut String, width: f32, hint: &str
     let t = Tokens::get(ui.ctx());
     let (rect, _) = ui.allocate_exact_size(vec2(width, FIELD_H), Sense::hover());
     ui.painter().rect_filled(rect, CornerRadius::same(5), t.field);
-    let r = field_editor(ui, rect, id, text, hint, false);
+    let r = field_editor(ui, rect, id, text, hint);
     if r.has_focus() {
         ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0, t.focus), StrokeKind::Inside);
     } else if ui.rect_contains_pointer(rect) {

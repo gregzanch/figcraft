@@ -650,31 +650,22 @@ fn empty_text_on_a_path_keeps_the_comments_pinned_to_it() {
     assert!((moved.0 - at.0 - 100.0).abs() < 1e-6 && (moved.1 - at.1).abs() < 1e-6, "the comment goes with the path: {at:?} → {moved:?}");
 }
 
-/// Text put on a path and left empty by going to another page, by editing a text there, or by
-/// following an agent there, gives the path back without an undo step, as ending the edit does
-/// (#3925).
+/// Text put on a path and left empty by going to another page, or by editing a text there,
+/// gives the path back without an undo step, as ending the edit does (#3925).
 #[test]
 fn text_on_a_path_left_empty_by_leaving_its_page_puts_the_path_back() {
     let mut s = Session::new();
     let first = s.page().unwrap();
     let other = id(s.execute("page.add", &json!({"name": "Other"})).unwrap());
-    let far = id(s.execute("shape.rectangle", &json!({"x": 0, "y": 0, "width": 10, "height": 10})).unwrap());
     let there = id(s.execute("text.create", &json!({"text": "There", "x": 0, "y": 50})).unwrap());
     s.execute("page.select", &json!({"id": first})).unwrap();
     let v = id(s.execute("vector.create", &json!({"path": "M0 0 L200 0", "x": 40, "y": 100})).unwrap());
-    for how in ["page", "edit", "follow"] {
-        let follow = how == "follow";
-        if follow {
-            // The agent at work on this page, followed.
-            s.execute_as(Some("Claude"), "node.set", &json!({"id": v, "props": {"name": "Line"}})).unwrap();
-            s.execute("agent.follow", &json!({"on": true})).unwrap();
-        }
+    for how in ["page", "edit"] {
         let (before, steps) = (s.doc().unwrap().clone(), s.undo_labels(100).len());
         s.set_tool(crate::tools::ToolId::TextOnPath);
         click(&mut s, 90.0, 103.0);
         assert!(editing(&s).is_some() && s.doc().unwrap().node(v).is_none(), "{how}: the text took the path's place");
         let left = match how {
-            "follow" => s.execute_as(Some("Claude"), "node.set", &json!({"id": far, "props": {"name": "Agent's"}})),
             "edit" => s.execute("text.edit.begin", &json!({"id": there})),
             _ => s.execute("page.select", &json!({"id": other})),
         };
@@ -686,12 +677,7 @@ fn text_on_a_path_left_empty_by_leaving_its_page_puts_the_path_back() {
         let doc = s.doc().unwrap();
         assert!(doc.node(v).is_some_and(|n| doc.page_of(n.id) == Some(first)), "{how}: the path is back");
         assert_eq!(doc.node_count(), before.node_count(), "{how}: and the empty text gone");
-        // Only the agent's edit is a step.
-        assert_eq!(s.undo_labels(100).len(), steps + usize::from(follow), "{how}");
-        if follow {
-            s.execute("edit.undo", &json!({})).unwrap();
-            assert_eq!(*s.doc().unwrap(), before, "undo takes back the agent's edit alone");
-        }
+        assert_eq!(s.undo_labels(100).len(), steps, "{how}: no undo step");
         s.execute("page.select", &json!({"id": first})).unwrap();
     }
 }

@@ -190,7 +190,7 @@ fn focus(s: &mut Session, p: &Value) -> Result<Value> {
 
 pub(crate) fn unfocus(s: &mut Session) -> Result<()> {
     let ds = s.ds_mut()?;
-    // A version preview suspends focus view; the live session waits for the preview to end.
+    // A version preview suspends focus view until it ends.
     if ds.preview.is_some() {
         return Ok(());
     }

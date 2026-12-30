@@ -2,7 +2,6 @@ use figcraft_doc::NodeKind;
 use serde_json::json;
 
 use crate::board_tests::{board, id, node};
-use crate::collab_live_tests::Room;
 
 #[test]
 fn board_sort_groups_original_notes_and_stamps_and_undoes_once() {
@@ -68,7 +67,7 @@ fn board_sort_wraps_groups_in_rows_and_keeps_tall_notes_inside() {
 }
 
 #[test]
-fn board_sort_validates_targets_and_syncs_the_section() {
+fn board_sort_validates_targets_and_makes_the_section() {
     let mut s = board();
     let a = id(&s.execute("board.sticky", &json!({"author": false})).unwrap(), "id");
     let b = id(&s.execute("board.sticky", &json!({"x": 400, "author": false})).unwrap(), "id");
@@ -83,19 +82,18 @@ fn board_sort_validates_targets_and_syncs_the_section() {
         assert!(s.execute("board.sort", &params).is_err());
         assert_eq!(s.doc().unwrap().nodes().count(), count);
     }
-    let mut room = Room::new(s.doc().unwrap().clone(), 2, 11);
-    let section = id(&room.s(0).execute("board.sort", &json!({"by": "author", "ids": [a,b]})).unwrap(), "id");
-    room.settle();
-    room.check();
-    let doc = room.s(1).doc().unwrap();
+    let before = s.doc().unwrap().clone();
+    let section = id(&s.execute("board.sort", &json!({"by": "author", "ids": [a,b]})).unwrap(), "id");
+    let doc = s.doc().unwrap();
     let groups = &doc.get(section).unwrap().children;
     assert_eq!(groups.len(), 1);
     assert_eq!(doc.get(groups[0]).unwrap().name, "No author");
     assert_eq!(doc.get(stamp).unwrap().parent, Some(groups[0]));
-    assert_eq!(doc.get(stamp).unwrap().board, s.doc().unwrap().get(stamp).unwrap().board);
+    assert_eq!(doc.get(stamp).unwrap().board, before.get(stamp).unwrap().board);
     for note in [a, b] {
         assert_eq!(doc.get(note).unwrap().parent, Some(groups[0]));
     }
+    s.execute("edit.undo", &json!({})).unwrap();
     // Without ids, a selection taking a selected sticky's stamp (a marquee's) sorts the stickies.
     s.set_selection(vec![a, b, stamp]);
     let section = id(&s.execute("board.sort", &json!({"by": "stamps"})).unwrap(), "id");

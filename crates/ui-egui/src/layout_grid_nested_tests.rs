@@ -7,7 +7,7 @@ use figcraft_engine::Session;
 use serde_json::{Value, json};
 
 use crate::layers_drag_tests::Ui;
-use crate::live_tests::flat;
+use crate::test_view::flat;
 
 fn id(v: &Value) -> NodeId {
     serde_json::from_value(v["id"].clone()).unwrap()

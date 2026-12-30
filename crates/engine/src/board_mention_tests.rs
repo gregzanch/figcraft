@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 
 use crate::board::text_of;
 use crate::board_tests::{board, id, node};
-use crate::collab_live_tests::Room;
 use crate::{EngineError, Session, textedit};
 
 fn text(s: &Session, t: NodeId) -> TextData {
@@ -32,7 +31,7 @@ fn listed(s: &mut Session, p: Value) -> Vec<Value> {
 }
 
 #[test]
-fn a_mention_typed_in_a_sticky_saves_undoes_syncs_and_is_listed() {
+fn a_mention_typed_in_a_sticky_saves_undoes_and_is_listed() {
     let mut s = board();
     let (note, t) = sticky(&mut s, "Ask ");
     textedit::begin(&mut s, t, Some(4), false).unwrap();
@@ -63,16 +62,6 @@ fn a_mention_typed_in_a_sticky_saves_undoes_syncs_and_is_listed() {
     // The edit with its mention is one undo step.
     s.execute("edit.undo", &json!({})).unwrap();
     assert_eq!((text(&s, t).characters.as_str(), names(&text(&s, t)).len()), ("Ask ", 0));
-
-    // In a live session the other person's copy has the mention, and lists it.
-    let mut room = Room::new(s.doc().unwrap().clone(), 2, 5);
-    room.s(0).execute("board.mention", &json!({"id": note, "name": "@Grace"})).unwrap();
-    room.settle();
-    room.check();
-    let theirs = room.s(1).doc().unwrap().node(t).and_then(|n| n.kind.text()).cloned().unwrap();
-    assert_eq!((theirs.characters.as_str(), names(&theirs)), ("Ask @Grace", vec!["Grace".to_string()]));
-    let l = listed(room.s(1), json!({"page": "all"}));
-    assert_eq!((l.len(), &l[0]["name"], &l[0]["id"]), (1, &json!("Grace"), &json!(note)));
 }
 
 #[test]

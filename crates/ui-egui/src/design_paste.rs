@@ -1,6 +1,5 @@
-//! Normal desktop clipboard paste. External access is available only from the real user paste
-//! path. Engine execution, automation and the browser accept explicit pixels and never use
-//! profile credentials or perform an implicit download.
+//! Design layers pasted from the clipboard. Pictures the copy names but doesn't carry aren't
+//! downloaded: the paste says which layers miss theirs.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 
@@ -14,30 +13,22 @@ mod appearances;
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop;
 #[cfg(not(target_arch = "wasm32"))]
-mod remote_appearances;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use desktop::{State, poll, preferences};
 
-pub fn paste(
-    app: &mut FigApp,
-    bytes: Vec<u8>,
-    source: Option<figcraft_engine::cmd::edit::DesignClipboardMetadata>,
-    text: String,
-    at: Option<(f64, f64)>,
-) {
+/// Paste the design layers in `bytes`, copied from the file whose key is `file`, at `at`.
+pub fn paste(app: &mut FigApp, bytes: Vec<u8>, file: Option<String>, text: String, at: Option<(f64, f64)>) {
     let mut params = json!({"data": STANDARD.encode(&bytes)});
-    if let Some(source) = &source {
-        params["fileKey"] = json!(source.file);
+    if let Some(file) = &file {
+        params["fileKey"] = json!(file);
     }
     if let Some((x, y)) = at {
         params["x"] = json!(x);
         params["y"] = json!(y);
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(source) = source {
-        return desktop::start(app, app.services.design_image_dir(), source, bytes, params, text);
-    }
-    finish(app, params, text, Some("The clipboard has no usable source file or image connection."));
+    desktop::start(app, app.services.design_image_dir(), bytes, params, text);
+    #[cfg(target_arch = "wasm32")]
+    finish(app, params, text, None);
 }
 
 fn finish(app: &mut FigApp, params: Value, text: String, issue: Option<&str>) {

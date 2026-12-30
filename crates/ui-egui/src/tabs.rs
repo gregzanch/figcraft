@@ -18,7 +18,7 @@ use crate::{FigApp, TitleBar};
 pub const HEIGHT: f32 = 40.0;
 const MIN_TAB_WIDTH: f32 = 96.0;
 const OVERFLOW_WIDTH: f32 = 32.0;
-/// Size of the Home, new tab and theme icons, and of a tab's file, live and play marks and the
+/// Size of the Home, new tab and theme icons, and of a tab's file and play marks and the
 /// overflow chevron. 20 pt is drawn at 20 pt at 100 % and 200 % display scale (`icons::paint`
 /// steps the 16 pt grid by quarters).
 const BAR_ICON: f32 = 20.0;
@@ -28,8 +28,6 @@ const BAR_BUTTON: f32 = 32.0;
 const BELL_ROOM: f32 = BAR_BUTTON + 2.0;
 /// Size of a tab's close cross.
 const CLOSE_ICON: f32 = 12.0;
-/// Room kept for a tab's live mark.
-const LIVE_MARK_WIDTH: f32 = 26.0;
 const OPEN_TIME: f64 = 0.18;
 
 /// Which tabs were open last frame and when the newly opened ones appeared. It is updated in place
@@ -206,9 +204,6 @@ pub fn tab_bar(app: &mut FigApp, ui: &mut Ui) {
             let group = app.session.tab_groups.of(d.uid).and_then(|g| views.iter().find(|v| v.id == g.id));
             let active = i == app.session.active && !app.ui.home && app.ui.present.is_none();
             let name = &d.doc.name;
-            // In a live session: a mark after the name says whether others get in.
-            let live = live_mark(app, d.uid);
-            let lost = live_lost(app, d.uid);
             let dirty = d.is_dirty();
             let logical = tab_rects[slot];
             let body_r = Rect::from_min_max(logical.min, pos2(logical.max.x - close_width(d), logical.max.y));
@@ -234,11 +229,8 @@ pub fn tab_bar(app: &mut FigApp, ui: &mut Ui) {
             }
             let branch_parent =
                 d.branch_of.as_ref().and_then(|(main, _)| app.session.docs.iter().find(|m| m.uid == *main)).map(|m| m.doc.name.as_str());
-            let upload = crate::live::tab_upload(app, ui.ctx(), d.uid);
-            let label =
-                if lost { trf("{name}, disconnected from its live session", &[("name", name)]) } else { tab_label(name, branch_parent, live) };
-            let label = crate::live::with_upload(label, upload.as_ref());
-            let resp = if live.is_some() || lost || branch_parent.is_some() || upload.is_some() { resp.on_hover_text(&label) } else { resp };
+            let label = tab_label(name, branch_parent);
+            let resp = if branch_parent.is_some() { resp.on_hover_text(&label) } else { resp };
             let picked = picks.contains(&d.uid);
             name_tab(&resp, label, active, group, picked);
             let progress = open_progress(&opening, d.uid, now);
@@ -250,9 +242,6 @@ pub fn tab_bar(app: &mut FigApp, ui: &mut Ui) {
                 width: w,
                 state: [active, resp.hovered(), close_hovered, dirty],
                 closable: !d.hosted,
-                live,
-                lost,
-                upload: upload.map(|(_, done)| done),
                 progress,
                 rtl,
                 group: group.map(|g| group_color(&t, g.color)),
@@ -1090,25 +1079,16 @@ fn grab_offset(width: f32, rtl: bool, tabs_from_start: f32) -> Vec2 {
     vec2(if rtl { width - from_start } else { from_start }, HEIGHT / 2.0)
 }
 
-/// How wide document tab `i` wants to be: its name, the live mark and the unsaved dot.
+/// How wide document tab `i` wants to be: its name and the unsaved dot.
 fn preferred_width(app: &FigApp, i: usize) -> f32 {
-    let d = &app.session.docs[i];
-    let mark_w = if live_mark(app, d.uid).is_some() || live_lost(app, d.uid) { LIVE_MARK_WIDTH } else { 0.0 };
-    let dot_w = if d.is_dirty() && mark_w > 0.0 { 12.0 } else { 0.0 };
-    (regular(12.0).size * 0.6 * d.doc.name.chars().count() as f32 + 64.0 + mark_w + dot_w).clamp(120.0, 220.0)
+    (regular(12.0).size * 0.6 * app.session.docs[i].doc.name.chars().count() as f32 + 64.0).clamp(120.0, 220.0)
 }
 
-/// A tab's accessible name: `name`, its main file when a branch, and in a live session whether
-/// others get in.
-fn tab_label(name: &str, branch_of: Option<&str>, live: Option<bool>) -> String {
-    let base = match branch_of {
+/// A tab's accessible name: `name`, and its main file when a branch.
+fn tab_label(name: &str, branch_of: Option<&str>) -> String {
+    match branch_of {
         Some(file) => trf("{name}, branch of {file}", &[("name", &name), ("file", &file)]),
         None => name.to_string(),
-    };
-    match live {
-        Some(true) => trf("{name}, in a live session", &[("name", &base)]),
-        Some(false) => trf("{name}, online, open only to you", &[("name", &base)]),
-        None => base,
     }
 }
 
@@ -1138,12 +1118,6 @@ struct TabPaint<'a> {
     /// [active, body hovered, close hovered, unsaved changes].
     state: [bool; 4],
     closable: bool,
-    /// In a live session: whether others get in.
-    live: Option<bool>,
-    /// Disconnected from its live session.
-    lost: bool,
-    /// Its changes on their way to the server: how far (`Some(None)`: a stage without a measure).
-    upload: Option<Option<f32>>,
     /// How far the opening animation is (0..=1).
     progress: f32,
     /// Mirrored: the mark and the name from the tab's right, the close button on its left.
@@ -1154,7 +1128,7 @@ struct TabPaint<'a> {
     picked: bool,
 }
 
-/// Draws a document tab: background, icon, name, live mark, unsaved dot and close button.
+/// Draws a document tab: background, icon, name, unsaved dot and close button.
 fn paint_tab(ui: &Ui, t: &Tokens, tab: &TabPaint) {
     let TabPaint {
         name,
@@ -1164,15 +1138,11 @@ fn paint_tab(ui: &Ui, t: &Tokens, tab: &TabPaint) {
         width: w,
         state: [active, hovered, close_hovered, dirty],
         closable,
-        live,
-        lost,
-        upload,
         progress,
         rtl,
         group,
         picked,
     } = *tab;
-    let mark_w = if live.is_some() || lost { LIVE_MARK_WIDTH } else { 0.0 };
     // An opening tab slides in from the strip's start.
     let slide = 28.0 * (1.0 - progress).powi(2);
     let paint_r = r.translate(vec2(if rtl { slide } else { -slide }, 0.0));
@@ -1214,21 +1184,11 @@ fn paint_tab(ui: &Ui, t: &Tokens, tab: &TabPaint) {
         name,
         regular(12.0),
         t.text.linear_multiply(progress),
-        (w - mark_w - if dirty { 72.0 } else { 60.0 }).max(0.0),
+        (w - if dirty { 72.0 } else { 60.0 }).max(0.0),
     );
-    let at = Rect::from_center_size(pos2(fx(paint_r.max.x - 42.0), paint_r.center().y), Vec2::splat(BAR_ICON));
-    if lost {
-        icons::paint(&painter, at, Icon::LiveDisconnected, t.danger.linear_multiply(progress));
-    } else if let Some(shared) = live {
-        icons::paint(&painter, at, crate::online::mark(shared), if shared { t.success } else { t.icon_secondary }.linear_multiply(progress));
-    }
     if dirty {
         let (x, align) = if rtl { (shown.min.x - 4.0, Align2::RIGHT_CENTER) } else { (shown.max.x + 4.0, Align2::LEFT_CENTER) };
         painter.text(pos2(x, paint_r.center().y), align, "•", regular(12.0), t.text.linear_multiply(progress));
-    }
-    if let Some(done) = upload {
-        let bar = Rect::from_min_max(pos2(paint_r.min.x + 8.0, paint_r.max.y - 4.0), pos2(paint_r.max.x - 8.0, paint_r.max.y - 2.0));
-        crate::live::paint_upload_bar(&painter, bar, done, t);
     }
     let cr = Rect::from_center_size(close_r.center() + vec2(paint_r.min.x - r.min.x, 0.0), Vec2::splat(20.0));
     // The close target never overlaps the draggable body, including on inactive tabs.
@@ -1401,22 +1361,6 @@ pub fn relink_presents(app: &mut FigApp) {
             }
         }
     }
-}
-
-/// What the tab of document `uid` says about its live session: others get in (`true`: a session
-/// this app hosts or joined, a file shared online), only you do (`false`: a file of yours on a
-/// server, not shared now), or it has none.
-pub fn live_mark(app: &FigApp, uid: u64) -> Option<bool> {
-    let live = app.session.live_of(uid);
-    live.shared().filter(|_| live.doc_uid == Some(uid))
-}
-
-/// Document `uid` is a live session's whose connection is gone: what happens in it reaches no one.
-/// Or it is the tab of an online file whose server couldn't be reached when the session was
-/// restored.
-pub fn live_lost(app: &FigApp, uid: u64) -> bool {
-    let live = app.session.live_of(uid);
-    (live.disconnected() && live.doc_uid == Some(uid)) || app.session.restore.unreachable(uid).is_some()
 }
 
 /// The window buttons at the title bar's ends, in the desktop's order and look (`UiState::captions`): square

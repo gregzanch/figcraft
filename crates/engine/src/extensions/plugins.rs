@@ -3,8 +3,8 @@
 //! commands a plugin may call (its manifest's permissions, and never files, other documents, the
 //! undo history, dialogs or plugins), one undo step per run or panel callback, the panels plugins
 //! keep open, their settings and the installed-plugin list kept in the preferences. Widgets (plugin
-//! layers on the canvas) are in [`crate::widgets`], installing from a server's plugin directory in
-//! [`crate::plugin_directory`]. See `docs/plugins.md`.
+//! layers on the canvas) are in [`crate::widgets`]. Plugins are installed from files on this computer and
+//! get no network. See `docs/plugins.md`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -22,6 +22,8 @@ pub use figcraft_plugin::{Access, MANIFEST_FILE, Manifest, Panel, Param, ParamKi
 /// What one plugin may keep in its settings (keys and JSON values, in bytes), and its longest key.
 const MAX_SETTINGS_BYTES: usize = 64 * 1024;
 const MAX_SETTING_KEY: usize = 128;
+/// The folder of a plugin's own files, beside its manifest.
+const ASSETS: &str = "assets";
 
 /// An installed plugin (in the preferences).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -31,7 +33,8 @@ pub struct InstalledPlugin {
     /// session only and isn't saved with the preferences).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-    /// The plugin directory it was installed from (`ws://host:port/`), if any.
+    /// The server directory an earlier version installed it from, if any: its folder is FigCraft's
+    /// own, and goes when the plugin is removed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
 }
@@ -66,14 +69,9 @@ pub struct Runtime {
     pub(crate) reported: Option<Reported>,
     /// Serials of the panels [`Runtime::prune_panels`] closed since the outermost command began.
     pub(crate) pruned: Vec<u64>,
-    /// Where plugins installed from a directory are kept (the app sets a folder of the user's;
-    /// without one, such plugins last for the session only).
+    /// Where an earlier version kept the plugins it installed from a server's directory (the app sets
+    /// a folder of the user's).
     pub install_dir: Option<std::path::PathBuf>,
-    /// The plugin directory listed last (Plugins ▸ Manage plugins ▸ Browse shows it).
-    pub directory: Option<crate::plugin_directory::Listing>,
-    /// Newer versions of installed plugins that the last update check found in the directories
-    /// they came from (`plugin.directory.updates`; Manage plugins offers them).
-    pub updates: Vec<crate::plugin_directory::Update>,
     /// The installed plugins or their settings changed since the app last saved the preferences
     /// (it saves them at once, so a crash keeps them).
     pub unsaved: bool,
@@ -86,9 +84,6 @@ pub struct Runtime {
     pub(crate) generations: HashMap<String, u64>,
     /// Widget timers waiting to fire (API 13), in every open file.
     pub(crate) timers: Vec<crate::widgets::PendingTimer>,
-    /// Where the installation's plugin rater id is kept across the app's windows (the desktop app
-    /// sets it; see [`crate::plugin_directory::RaterStore`]).
-    pub rater_store: crate::plugin_directory::SharedRater,
 }
 
 impl Runtime {
@@ -307,19 +302,12 @@ const DENIED: &[&str] = &[
     "plugins.",
     "libraries.",
     "library.add",
-    // Contacts the servers a file names, and remembers them as yours (#1097): only the team
-    // libraries a manifest names ([`team_checks`]).
-    "library.check",
-    // Uploads the open document to a server.
-    "library.publishToServer",
     "edit.undo",
     "edit.redo",
     "edit.repeat",
     "command.batch",
     // Runs other commands inside (duplicate, edit, export), past this policy, like a batch.
     "data.fill",
-    // Network sessions, online files and their recovery copies on disk.
-    "collab.",
     // Opens files in new windows.
     "window.",
     "view.theme",
@@ -348,16 +336,10 @@ fn leaves_tab(s: &Session, command: &str, params: &Value) -> bool {
 const BRANCH_EDITS: [&str; 4] = ["branch.create", "branch.updateFromMain", "branch.merge", "branch.archive"];
 
 /// Why a plugin may not call `command` with `params` (before running it), if it may not. A plugin
-/// with `permissions.libraries` or `permissions.teamLibraries` may call `library.add`, whose `path`
-/// [`library_to_add`] checks; one with `permissions.teamLibraries` may call `library.check`, whose
-/// libraries [`team_checks`] limits.
+/// with `permissions.libraries` may call `library.add`, whose `path` [`shipped_library`] checks.
 fn refusal(m: &Manifest, command: &str, params: &Value) -> Option<String> {
     let p = &m.permissions;
-    let library_permission = match command {
-        "library.add" => !(p.libraries.is_empty() && p.team_libraries.is_empty()),
-        "library.check" => !p.team_libraries.is_empty(),
-        _ => false,
-    };
+    let library_permission = command == "library.add" && !p.libraries.is_empty();
     if DENIED.iter().any(|p| command.starts_with(p)) && !ALLOWED.contains(&command) && !library_permission {
         return Some(format!("`{command}` isn't available to plugins"));
     }
@@ -416,53 +398,6 @@ fn refusal(m: &Manifest, command: &str, params: &Value) -> Option<String> {
     None
 }
 
-/// What a plugin's `library.add` enables.
-enum Adding {
-    /// One of the library files it ships ([`shipped_library`]): the parameters naming that file,
-    /// and whether it is in the app's own install folder.
-    Shipped(Value, bool),
-    /// A team library, by a share link its manifest's `permissions.teamLibraries` admits.
-    Team(Value),
-}
-
-/// `library.add`'s parameters for a plugin: a team library's share link, kept as it is, or else
-/// one of the library files it ships.
-fn library_to_add(s: &mut Session, m: &Manifest, params: &Value) -> std::result::Result<Adding, String> {
-    let path = string(params, "path").unwrap_or_default();
-    if !crate::library_server::is_server_link(&path) {
-        return shipped_library(s, m, path.trim()).map(|(params, own)| Adding::Shipped(params, own));
-    }
-    if let Some(why) = crate::plugin_team::refusal(m, &path) {
-        return Err(why);
-    }
-    // Sessions that reach no server say why, before anything is asked (automation roots; the
-    // browser build without a server, or the CLI, have no network link).
-    if let Some(why) = crate::file_access::network_refused() {
-        return Err(why);
-    }
-    if s.live.link().is_none() {
-        return Err(crate::live::NO_TEAM_LIBRARIES.into());
-    }
-    Ok(Adding::Team(json!({"path": path.trim()})))
-}
-
-/// The share links a plugin's `library.check {library?}` checks: the enabled team library it names,
-/// refused unless [`crate::plugin_team::refusal`] admits it as one `m` could enable, or else every
-/// enabled team library it admits (none is an empty check).
-fn team_checks(s: &Session, m: &Manifest, params: &Value) -> std::result::Result<Vec<String>, String> {
-    // As `execute` would: a misspelt `library` mustn't become a check of every library.
-    crate::cmd::refuse_unknown_params("library.check", params).map_err(|e| e.to_string())?;
-    let mut links = crate::cmd::library::check_targets(s.doc().map_err(|e| e.to_string())?, params).map_err(|e| e.to_string())?;
-    if string(params, "library").is_some() {
-        if let Some(why) = links.first().and_then(|l| crate::plugin_team::refusal(m, l)) {
-            return Err(why);
-        }
-    } else {
-        links.retain(|l| crate::plugin_team::refusal(m, l).is_none());
-    }
-    Ok(links)
-}
-
 /// A shipped library for `library.add`: `name` must name one of the libraries its manifest
 /// declares, and becomes that file in the plugin's own `assets` folder (never any other file, nor
 /// one a link there points at). Also whether the file is in the app's own install folder, which is
@@ -482,7 +417,7 @@ fn own_asset(s: &Session, m: &Manifest, name: &str) -> std::result::Result<(std:
     let Some((p, folder)) = installed.and_then(|p| Some((p, std::path::Path::new(p.path.as_deref()?).parent()?))) else {
         return Err(format!("{} was imported without its folder, so it has no assets", m.name));
     };
-    let assets = folder.join(crate::plugin_directory::ASSETS);
+    let assets = folder.join(ASSETS);
     let file = assets.join(name);
     let own = app_installed(s.plugins.install_dir.as_deref(), p, &file);
     let linked = |path: &std::path::Path| crate::file_access::link_metadata(path).is_ok_and(|m| m.is_symlink());
@@ -506,7 +441,7 @@ pub fn icon(s: &Session, id: &str) -> Option<PluginIcon> {
     let m = &s.prefs.plugins.iter().find(|p| p.manifest.id == id)?.manifest;
     let name = m.icon.as_deref()?;
     let (file, own) = own_asset(s, m, name).ok()?;
-    let bytes = as_app(own, || crate::file_access::read_capped(&file, figcraft_plugin::bundle::MAX_ICON_BYTES as u64)).ok()?;
+    let bytes = as_app(own, || crate::file_access::read_capped(&file, figcraft_plugin::manifest::MAX_ICON_BYTES as u64)).ok()?;
     if !name.to_ascii_lowercase().ends_with(".svg") {
         return Some(PluginIcon::Picture(bytes));
     }
@@ -557,8 +492,6 @@ struct EngineHost<'s> {
     manifest: &'s Manifest,
     /// Files offered for saving in this call.
     saves: u32,
-    /// Web requests made in this call.
-    requests: u32,
 }
 
 /// Longest file name a plugin may suggest, in characters.
@@ -569,11 +502,6 @@ const MAX_SAVE_MIME: usize = 100;
 const MAX_SAVE_BYTES: usize = 16 * 1024 * 1024;
 /// Files a plugin may offer per call.
 const MAX_SAVES: u32 = 1;
-/// Web requests a plugin may make per call.
-// shortcut: each request waits (the app too, 10 s at most each); run them in the background if
-// plugins need more or slower ones.
-const MAX_REQUESTS: u32 = 8;
-
 /// A file name a plugin suggested, cleaned up: a bare name without folders, drive letters, `..` or
 /// characters no file system takes. `None` when nothing usable is left.
 pub(crate) fn sanitize_save_name(name: &str) -> Option<String> {
@@ -631,25 +559,21 @@ impl figcraft_plugin::Host for EngineHost<'_> {
                 }
             }
         }
-        let (params, own, team) = match command {
-            "library.add" => match library_to_add(self.s, self.manifest, &params)? {
-                Adding::Shipped(params, own) => (params, own, false),
-                Adding::Team(params) => (params, false, true),
-            },
-            crate::plugin_store::READ | crate::plugin_store::WRITE => (own_data(self.manifest, params)?, false, false),
-            _ => (params, false, false),
+        let (params, own) = match command {
+            "library.add" => {
+                let name = string(&params, "path").unwrap_or_default();
+                shipped_library(self.s, self.manifest, name.trim())?
+            }
+            crate::plugin_store::READ | crate::plugin_store::WRITE => (own_data(self.manifest, params)?, false),
+            _ => (params, false),
         };
-        let checks = if command == "library.check" { Some(team_checks(self.s, self.manifest, &params)?) } else { None };
         let read_only = self.manifest.permissions.access == Access::Read;
         let ui_before = self.s.ui_requests.len();
         let r = as_app(own, || {
             self.s.grouped(command, |s| {
                 let doc = s.ds()?.doc.clone();
                 let tab = s.ds()?.uid;
-                let v = match &checks {
-                    Some(links) => crate::cmd::library::check_links(s, links, true)?,
-                    None => s.execute(command, &params)?,
-                };
+                let v = s.execute(command, &params)?;
                 let opened_ui = s.ui_requests.len() > ui_before;
                 s.ui_requests.truncate(ui_before);
                 if opened_ui {
@@ -668,8 +592,7 @@ impl figcraft_plugin::Host for EngineHost<'_> {
             })
         });
         r.map(|mut v| {
-            // A plugin gets the open files' and libraries' names, not where they are on disk or
-            // the share links (with their tokens) that reach them (#1117).
+            // A plugin gets the open files' and libraries' names, not where they are (#1117).
             if command == "library.add"
                 && let Some(lib) = v.as_object_mut()
             {
@@ -685,7 +608,7 @@ impl figcraft_plugin::Host for EngineHost<'_> {
                 };
                 for e in list.and_then(Value::as_array_mut).into_iter().flatten().filter_map(Value::as_object_mut) {
                     e.remove("path");
-                    // A failure's text may quote the path, a token or another form of it: the
+                    // A failure's text may quote the path or another form of it: the
                     // plugin gets a fixed message.
                     if let Some(err) = e.get_mut("error").filter(|v| v.is_string()) {
                         *err = json!("the library could not be read");
@@ -696,10 +619,7 @@ impl figcraft_plugin::Host for EngineHost<'_> {
         })
         // A failure's text may quote the file's path in the plugin's folder: a fixed message instead.
         .map_err(|e| {
-            // A server's reason may quote the link and its token.
-            if team {
-                "the team library could not be enabled: its server can't be reached, or the link holds no published library".into()
-            } else if command == "library.add" {
+            if command == "library.add" {
                 "the library could not be enabled: it is missing or isn't a published library".into()
             } else {
                 e.to_string()
@@ -775,67 +695,6 @@ impl figcraft_plugin::Host for EngineHost<'_> {
         self.s.request_ui("dialog.pluginSave", json!({"plugin": self.manifest.id, "name": name, "mime": sanitize_mime(mime), "data": data}));
         Ok(())
     }
-
-    fn http(&mut self, request: &str) -> std::result::Result<String, String> {
-        let m = self.manifest;
-        let Some(net) = &m.permissions.network else {
-            return Err(format!("{} didn't ask permission to reach the network (`permissions.network`)", m.name));
-        };
-        let req: Value = serde_json::from_str(request).map_err(|e| format!("a request must be JSON: {e}"))?;
-        let url = string(&req, "url").ok_or("a request needs a `url`")?;
-        let method = string(&req, "method").unwrap_or_else(|| "GET".into()).to_ascii_uppercase();
-        // Headers and a body of its own from API 12; an older plugin's requests stay as they were.
-        let (headers, body) = if m.api >= 12 { request_payload(&req)? } else { Default::default() };
-        if let Some(why) = net.refusal(&method, &url, &headers, &body) {
-            return Err(why);
-        }
-        if self.requests >= MAX_REQUESTS {
-            return Err(format!("a plugin can make {MAX_REQUESTS} web requests per run"));
-        }
-        self.requests += 1;
-        let r = match self.s.net(crate::live::NetRequest::Http { url: url.clone(), method, headers, body }) {
-            Ok((crate::live::NetReply::Http(r), _)) => r?,
-            Ok(_) => return Err("the request got another answer".into()),
-            Err(e) => return Err(e.to_string()),
-        };
-        let mut out = json!({"status": r.status, "url": url, "contentType": r.content_type});
-        if !r.location.is_empty() {
-            out["location"] = json!(r.location);
-        }
-        match String::from_utf8(r.body) {
-            Ok(text) => out["body"] = json!(text),
-            Err(e) => {
-                use base64::Engine as _;
-                out["bodyBase64"] = json!(base64::engine::general_purpose::STANDARD.encode(e.as_bytes()));
-            }
-        }
-        Ok(out.to_string())
-    }
-}
-
-/// A web request's headers: (name, value).
-type Headers = Vec<(String, String)>;
-
-/// A plugin request's own `headers` (`{name: text}`) and its `body` (text) or `bodyBase64`, as
-/// given; [`figcraft_plugin::Network::refusal`] checks them.
-fn request_payload(req: &Value) -> std::result::Result<(Headers, Vec<u8>), String> {
-    let headers = match req.get("headers") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Object(h)) => h
-            .iter()
-            .map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string())).ok_or_else(|| format!("the `{k}` header must be text")))
-            .collect::<std::result::Result<_, _>>()?,
-        Some(_) => return Err("a request's `headers` must be an object of texts".into()),
-    };
-    use base64::Engine as _;
-    let body = match (req.get("body"), req.get("bodyBase64")) {
-        (Some(_), Some(_)) => return Err("a request has `body` or `bodyBase64`, not both".into()),
-        (Some(Value::String(text)), None) => text.clone().into_bytes(),
-        (None, Some(Value::String(b64))) => base64::engine::general_purpose::STANDARD.decode(b64).map_err(|_| "`bodyBase64` isn't base64")?,
-        (None, None) => Vec::new(),
-        _ => return Err("a request's `body` must be text (`bodyBase64` for bytes)".into()),
-    };
-    Ok((headers, body))
 }
 
 /// The installed plugin `id`.
@@ -963,63 +822,15 @@ fn import(s: &mut Session, p: &Value) -> Result<Value> {
         (None, None) => return Err(bad(cmd, "pass `path` (a figcraft-plugin.json or its folder), or `manifest` and `wasm`")),
     };
     figcraft_plugin::check_module(&wasm, &Limits::default()).map_err(|e| plugin_error(&manifest.name, e))?;
-    crate::plugin_team::check_manifest(&manifest).map_err(|e| bad(cmd, format!("manifest: {e}")))?;
     let mut out = describe(s, &InstalledPlugin { manifest: manifest.clone(), path: path.clone(), source: None });
-    if let Some(shown) = approval(&manifest) {
-        out["approval"] = shown;
-    }
     if get(p, "check") == Some(&Value::Bool(true)) {
         out["loaded"] = json!(false);
         out["imported"] = json!(false);
         return Ok(out);
     }
-    if let Some(asked) = approval(&manifest) {
-        // `true`, or what was shown: a manifest changed since then asks again.
-        let confirmed = match get(p, "confirm") {
-            Some(Value::Bool(true)) => true,
-            Some(shown @ Value::Object(_)) => &asked == shown,
-            _ => false,
-        };
-        if !confirmed {
-            return Err(bad(cmd, format!("{} asks to {}: check that (`check: true`) and pass `confirm: true`", manifest.name, asks(&manifest))));
-        }
-    }
     out["replaced"] = json!(register(s, InstalledPlugin { manifest, path, source: None }, wasm));
     out["loaded"] = json!(true);
     Ok(out)
-}
-
-/// What the user approves before plugin `m` is installed, as `plugin.import` takes it back in
-/// `confirm`: its `permissions.network` when that is all, else `{network?, teamLibraries}` (links
-/// as they are shown, without their tokens). `None` when it needs no approval.
-pub fn approval(m: &Manifest) -> Option<Value> {
-    let p = &m.permissions;
-    match (&p.network, p.team_libraries.is_empty()) {
-        (None, true) => None,
-        (Some(net), true) => serde_json::to_value(net).ok(),
-        (net, false) => {
-            let teams: Vec<String> = p.team_libraries.iter().map(|l| crate::library_server::shown_path(l)).collect();
-            let mut v = json!({"teamLibraries": teams});
-            if let Some(net) = net {
-                v["network"] = serde_json::to_value(net).ok()?;
-            }
-            Some(v)
-        }
-    }
-}
-
-/// What plugin `m` asks to reach, for a refusal: "reach hosts (methods)", "enable team libraries …".
-fn asks(m: &Manifest) -> String {
-    let p = &m.permissions;
-    let mut parts = Vec::new();
-    if let Some(net) = &p.network {
-        parts.push(format!("reach {} ({})", net.allowed_domains.join(", "), net.methods.join(", ")));
-    }
-    if !p.team_libraries.is_empty() {
-        let shown: Vec<String> = p.team_libraries.iter().map(|l| crate::library_server::shown_path(l)).collect();
-        parts.push(format!("enable team libraries from {}", shown.join(", ")));
-    }
-    parts.join(" and ")
 }
 
 /// Install `entry` (its module `wasm` is kept in the session when it has no manifest file),
@@ -1050,11 +861,27 @@ pub(crate) fn register(s: &mut Session, entry: InstalledPlugin, wasm: Vec<u8>) -
     }
 }
 
+/// Delete the folder of a plugin an earlier version installed from a server's directory (only one
+/// inside the install folder).
+#[allow(clippy::disallowed_methods)]
+fn delete_installed(s: &Session, p: &InstalledPlugin) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let (Some(_), Some(path), Some(root)) = (&p.source, &p.path, &s.plugins.install_dir)
+        && let Some(folder) = std::path::Path::new(path).parent()
+        && folder.parent() == Some(root.as_path())
+        && let Err(e) = std::fs::remove_dir_all(folder)
+    {
+        log::warn!("plugins: couldn't delete {}: {e}", folder.display());
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = (s, p);
+}
+
 fn remove(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "plugin.remove";
     let id = string(p, "id").ok_or_else(|| bad(cmd, "`id` required"))?;
     let p = installed(s, cmd, &id)?.clone();
-    crate::plugin_directory::delete_installed(s, &p);
+    delete_installed(s, &p);
     s.prefs.plugins.retain(|x| x.manifest.id != id);
     s.prefs.plugin_settings.remove(&id);
     s.plugins.unsaved = true;
@@ -1117,7 +944,7 @@ pub(crate) fn call_plugin(
     let ui_before = s.ui_requests.len();
     let r = s
         .grouped(label, |s| {
-            let mut host = EngineHost { s, manifest: m, saves: 0, requests: 0 };
+            let mut host = EngineHost { s, manifest: m, saves: 0 };
             instance.call(input, &mut host).map_err(|e| {
                 usable = matches!(e, PluginError::Failed(_));
                 plugin_error(&m.name, e)
@@ -1337,23 +1164,6 @@ pub(crate) fn settle_panel_history(s: &mut Session) {
     }
 }
 
-/// Preserve pending local changes across an equivalent server acknowledgement. Changed remote
-/// content may refresh panels but cannot start a chain of edits between collaborators.
-pub(crate) fn remote_panel_events(panels: &mut [OpenPanel], ds: &crate::DocState, old: &Arc<figcraft_doc::Document>) {
-    let mut equal = None;
-    for panel in panels.iter_mut().filter(|p| p.observes_file(ds.uid)) {
-        if *equal.get_or_insert_with(|| old == &ds.doc) {
-            for seen in [&mut panel.observed, &mut panel.switched_to].into_iter().flatten() {
-                if seen.file == ds.uid && seen.doc.as_ptr() == Arc::as_ptr(old) {
-                    seen.doc = Arc::downgrade(&ds.doc);
-                }
-            }
-        } else {
-            panel.observe_restored(ds);
-        }
-    }
-}
-
 /// Put a panel taken out for a callback back in its place among the open ones.
 fn keep(s: &mut Session, at: usize, open: OpenPanel) {
     let at = at.min(s.plugins.panels.len());
@@ -1397,7 +1207,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "plugin.import",
             "Import plugin from manifest…",
-            "{path (figcraft-plugin.json or its folder) | manifest (object or JSON text), wasm (base64), check? (true: only report what it asks for), confirm? (true, or the `approval` that `check: true` reported: required when it asks for network access or team libraries)} replaces a plugin with the same id",
+            "{path (figcraft-plugin.json or its folder) | manifest (object or JSON text), wasm (base64), check? (true: only report what it asks for)}  replaces a plugin with the same id; refused when it asks for the network, which plugins don't get",
             false,
             import
         ),
@@ -1432,85 +1242,6 @@ pub fn specs() -> Vec<CommandSpec> {
 #[cfg(test)]
 mod refusal_tests {
     use super::*;
-    use figcraft_plugin::Host;
-
-    #[test]
-    fn read_only_plugin_cannot_publish_to_server() {
-        let m = Manifest::parse(r#"{"id":"x.y","name":"X","main":"plugin.wasm"}"#).unwrap();
-        let r = refusal(&m, "library.publishToServer", &json!({}));
-        assert!(r.is_some(), "library.publishToServer uploads the document and must be refused");
-    }
-
-    /// A network link that records the team libraries asked in the background and reaches none.
-    struct Asked(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
-
-    impl crate::live::LiveLink for Asked {
-        fn host(&mut self, _: u64, _: crate::live::HostOptions) -> std::result::Result<crate::live::SessionInfo, String> {
-            Err("no".into())
-        }
-        fn join(&mut self, _: u64, _: &str, _: &str) -> std::result::Result<(), String> {
-            Err("no".into())
-        }
-        fn leave(&mut self, _: u64) {}
-        fn presence(&mut self, _: u64, _: &crate::live::Presence) {}
-        fn send(&mut self, _: u64, _: figcraft_collab::message::ClientMsg) {}
-        fn poll(&mut self) -> Vec<(u64, crate::live::Event)> {
-            Vec::new()
-        }
-        fn library_background(&mut self, jobs: Vec<(String, figcraft_collab::message::LibraryReq)>) -> bool {
-            let mut asked = self.0.lock().unwrap();
-            for (link, req) in jobs {
-                if matches!(req, figcraft_collab::message::LibraryReq::Fetch { .. }) {
-                    asked.push(link);
-                }
-            }
-            true
-        }
-    }
-
-    /// A plugin checks only the enabled team libraries its `permissions.teamLibraries` names, and a
-    /// read-only one may check them but not accept their updates.
-    #[test]
-    fn a_plugin_checks_only_the_team_libraries_it_names() {
-        let mine = "figcraft://join?host=127.0.0.1:7878&file=f1&token=0123456789abcdef";
-        let other = "figcraft://join?host=127.0.0.1:7878&file=f2&token=0123456789abcdef";
-        let third = "figcraft://join?host=127.0.0.1:7878&file=f3&token=0123456789abcdef";
-        let mut s = Session::new();
-        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        s.live.install(Box::new(Asked(asked.clone())));
-        for (id, path) in [("a", mine), ("b", other), ("c", third)] {
-            let link = figcraft_doc::LibraryLink { id: id.into(), name: id.to_uppercase(), path: path.into(), ..Default::default() };
-            s.doc_mut().unwrap().libraries_mut().enabled.push(link);
-        }
-        // The user checked this one before: a plugin's check still doesn't ask it.
-        s.allow_library(third);
-        let team = |entries: Value| {
-            Manifest::from_value(&json!({"id": "x.y", "name": "X", "main": "plugin.wasm", "api": 11, "permissions": {"teamLibraries": entries}}))
-                .unwrap()
-        };
-        let m = team(json!(["figcraft://join?host=127.0.0.1:7878&file=f1&team=1"]));
-        let mut host = EngineHost { s: &mut s, manifest: &m, saves: 0, requests: 0 };
-        let why = host.call("library.check", r#"{"library":"B"}"#).unwrap_err();
-        assert!(why.contains("permissions.teamLibraries") && !why.contains("0123456789abcdef"), "{why}");
-        // A misspelt `library` is refused, not read as "all of them".
-        let why = host.call("library.check", r#"{"libary":"A"}"#).unwrap_err();
-        assert!(why.contains("libary"), "{why}");
-        assert!(!host.s.library_allowed(other) && !host.s.library_allowed(mine), "refused before anything is remembered");
-        assert!(asked.lock().unwrap().is_empty(), "nothing was asked: {:?}", asked.lock().unwrap());
-        for p in [r#"{"library":"A"}"#, "{}"] {
-            let r: Value = serde_json::from_str(&host.call("library.check", p).unwrap()).unwrap();
-            assert_eq!(r["checking"], 1, "{p}");
-        }
-        assert!(host.s.library_allowed(mine) && !host.s.library_allowed(other), "all of them means all it names");
-        assert_eq!(*asked.lock().unwrap(), [mine, mine], "only its own library was asked, once per check");
-        for edits in ["library.acceptUpdates", "library.add"] {
-            assert!(host.call(edits, &json!({"path": mine}).to_string()).is_err_and(|why| why.contains("may only read")), "{edits}");
-        }
-        // Without team libraries of its own, checking stays closed.
-        let none = team(json!([]));
-        let mut host = EngineHost { s: &mut s, manifest: &none, saves: 0, requests: 0 };
-        assert!(host.call("library.check", "{}").is_err_and(|why| why.contains("isn't available to plugins")));
-    }
 
     #[test]
     fn read_only_plugin_cannot_change_branches() {
@@ -1588,7 +1319,7 @@ mod tests {
         let huge = figcraft_doc::ImageData::MAX_BYTES;
         images.insert("lazy".into(), figcraft_doc::ImageData::lazy("lazy".into(), huge, 1, 1, Arc::new(NeverLoad)));
         let m = Manifest::parse(r#"{"id":"x.y","name":"X","main":"plugin.wasm"}"#).unwrap();
-        let mut host = EngineHost { s: &mut s, manifest: &m, saves: 0, requests: 0 };
+        let mut host = EngineHost { s: &mut s, manifest: &m, saves: 0 };
         let fitted = host.call("image.data", r#"{"image":"t"}"#).unwrap();
         assert!(fitted.contains(r#""format":"tiff""#) && fitted.len() <= max, "fits, fields and all");
         for key in ["t+", "at", "lazy"] {

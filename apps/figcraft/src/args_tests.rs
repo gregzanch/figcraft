@@ -1,27 +1,24 @@
-//! Command-line parsing: files, the control port and invite links.
+//! Command-line parsing: files, the folders the app is confined to, and flags it doesn't know.
 
-use crate::args::{Args, file_url_path, is_invite, parse};
+use crate::args::{Args, file_url_path, parse};
 
 fn args(a: &[&str]) -> Vec<String> {
     a.iter().map(ToString::to_string).collect()
 }
 
 #[test]
-fn files_and_the_control_port() {
+fn files_are_what_is_not_a_flag() {
     assert_eq!(parse(&args(&[])), Args::default());
-    let a = parse(&args(&["--control", "4242", "a.figcraft", "b.svg"]));
-    assert_eq!(a, Args { control: Some(4242), files: args(&["a.figcraft", "b.svg"]), ..Args::default() });
-    // A missing or bad port is ignored, not taken as a file.
-    assert_eq!(parse(&args(&["--control"])), Args::default());
-    assert_eq!(parse(&args(&["--control", "nope"])).control, None);
+    let a = parse(&args(&["--fresh", "a.figcraft", "b.svg"]));
+    assert_eq!(a, Args { fresh: true, files: args(&["a.figcraft", "b.svg"]), ..Args::default() });
 }
 
 #[test]
-fn the_control_port_accepts_the_equals_form() {
-    let a = parse(&args(&["--control=7980", "a.figcraft"]));
-    assert_eq!(a, Args { control: Some(7980), files: args(&["a.figcraft"]), ..Args::default() });
-    // A bad port is ignored, not taken as a file.
-    assert_eq!(parse(&args(&["--control=nope"])), Args::default());
+fn the_flags_of_the_control_port_and_of_servers_are_unknown() {
+    // The app listens on no port and reaches no server: a script that asks for either is told so.
+    for flag in ["--control", "--control=4242", "--automation-allow-server=wss://figcraft.example.com/"] {
+        assert_eq!(parse(&args(&[flag])).unknown, args(&[flag]));
+    }
 }
 
 #[test]
@@ -42,22 +39,9 @@ fn unknown_flags_are_refused_never_ignored() {
     assert_eq!(a.unknown, args(&["--automation-write-roots", "--automation-write-dir=out", "--verbose"]));
     assert!(a.write_roots.is_empty());
     // Single-dash arguments are left as they were (files); after `--` everything is a file.
-    let a = parse(&args(&["--control", "1", "--", "--odd.figcraft", "--automation-write-root=x"]));
+    let a = parse(&args(&["--fresh", "--", "--odd.figcraft", "--automation-write-root=x"]));
     assert_eq!(a.files, args(&["--odd.figcraft", "--automation-write-root=x"]));
     assert!(a.unknown.is_empty() && a.write_roots.is_empty());
-}
-
-#[test]
-fn invite_links_join_instead_of_opening() {
-    let link = "figcraft://join?host=192.168.1.20:47900&file=abc&token=AbCdEfGhIjKlMnOpQrStUv";
-    let a = parse(&args(&[link]));
-    assert_eq!(a.join.as_deref(), Some(link));
-    assert!(a.files.is_empty(), "a link is never opened as a file");
-    // How browsers and shells pass it: any case, a slash after `join`, alongside files.
-    let a = parse(&args(&["design.figcraft", "FIGCRAFT://join/?host=h:1&file=f&token=t"]));
-    assert_eq!(a.files, args(&["design.figcraft"]));
-    assert_eq!(a.join.as_deref(), Some("FIGCRAFT://join/?host=h:1&file=f&token=t"));
-    assert!(is_invite("figcraft:join") && !is_invite("figcraft.svg") && !is_invite("fig") && !is_invite("ü€figcraft:"));
 }
 
 #[test]
@@ -71,24 +55,4 @@ fn file_urls_are_paths() {
     for bad in ["file://server/share/a.svg", "file:///broken%2", "file:///bad%zz", "file:///%FF", "file:", "fi", "ü€file:///x"] {
         assert_eq!(file_url_path(bad), None, "{bad}");
     }
-}
-
-#[test]
-fn allowed_servers_confine_with_the_roots_and_never_carry_a_key() {
-    let server = "--automation-allow-server=wss://figcraft.example.com/team";
-    // Without roots nothing is confined, so an allowlist would only mislead: it stops the app.
-    assert!(parse(&args(&[server])).roots().is_err());
-    assert!(parse(&args(&[])).roots().is_ok_and(|r| r.is_none()));
-
-    let dir = std::env::temp_dir().join(format!("figcraft-allow-server-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let root = format!("--automation-write-root={}", dir.display());
-    let roots = parse(&args(&[&root, server])).roots().unwrap().unwrap();
-    assert!(roots.allowed_servers().iter().all(|s| s.starts_with("wss://figcraft.example.com") && s.contains("/team")));
-    assert!(parse(&args(&[&root])).roots().unwrap().unwrap().allowed_servers().is_empty());
-    for bad in ["wss://figcraft.example.com/?key=secret", "https://figcraft.example.com/", ""] {
-        let refused = parse(&args(&[&root, "--automation-allow-server", bad])).roots();
-        assert!(refused.as_ref().is_err_and(|e| !e.contains("secret")), "{bad}: {refused:?}");
-    }
-    let _ = std::fs::remove_dir_all(dir);
 }

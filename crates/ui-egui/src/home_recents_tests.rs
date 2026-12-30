@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::Services;
 use crate::home_recents::{CARD_MAX, CARD_MIN, GAP, Shown, Sort, SortKey, Stat, View, ago, edited, grid_columns, sorted};
 use crate::layers_drag_tests::Ui;
-use crate::live_tests::{flat, has_text, text_center};
+use crate::test_view::{flat, has_text, text_center};
 
 const HOUR: u64 = 3600;
 const DAY: u64 = 86_400;
@@ -545,7 +545,7 @@ fn a_missing_file_still_opens_as_before() {
 #[test]
 fn the_home_screen_draws_no_frames_once_the_pictures_are_in() {
     let (_, paths) = files("idle");
-    let (mut h, _) = crate::live_tests::Harness::new();
+    let (mut h, _) = crate::test_view::Harness::new();
     h.app.session.prefs.recent_files = paths;
     h.app.session.prefs.getting_started_dismissed = true;
     h.app.ui.home = true;
@@ -579,12 +579,12 @@ fn a_resave_within_the_same_second_reads_the_new_picture() {
         std::fs::File::options().write(true).open(&paths[0]).unwrap().set_modified(at).unwrap();
     };
     save(Some(&png(64, 32)), second);
-    let (mut h, _) = crate::live_tests::Harness::new();
+    let (mut h, _) = crate::test_view::Harness::new();
     h.app.session.prefs.recent_files = paths.clone();
     h.app.session.prefs.getting_started_dismissed = true;
     h.app.ui.home = true;
-    let picture = |h: &mut crate::live_tests::Harness| file(&h.app.inspect()["homeRecents"], "pic")["picture"].clone();
-    let wait = |h: &mut crate::live_tests::Harness, want: &str| {
+    let picture = |h: &mut crate::test_view::Harness| file(&h.app.inspect()["homeRecents"], "pic")["picture"].clone();
+    let wait = |h: &mut crate::test_view::Harness, want: &str| {
         (0..400).any(|_| {
             h.frame(vec![]);
             std::thread::sleep(Duration::from_millis(5));
@@ -600,13 +600,13 @@ fn a_resave_within_the_same_second_reads_the_new_picture() {
 #[test]
 fn files_deleted_while_in_view_show_as_gone() {
     let (_, paths) = files("deleted");
-    let (mut h, _) = crate::live_tests::Harness::new();
+    let (mut h, _) = crate::test_view::Harness::new();
     h.app.session.prefs.recent_files = paths.clone();
     h.app.session.prefs.getting_started_dismissed = true;
     h.app.ui.home = true;
-    let exists = |h: &mut crate::live_tests::Harness, name: &str| file(&h.app.inspect()["homeRecents"], name)["exists"].clone();
+    let exists = |h: &mut crate::test_view::Harness, name: &str| file(&h.app.inspect()["homeRecents"], name)["exists"].clone();
     // Up to `n` frames (1/60 s of UI time each), giving the reader thread time between them.
-    let wait_n = |h: &mut crate::live_tests::Harness, name: &str, want: bool, n: usize| {
+    let wait_n = |h: &mut crate::test_view::Harness, name: &str, want: bool, n: usize| {
         for _ in 0..n {
             h.frame(vec![]);
             if exists(h, name) == want {
@@ -616,7 +616,7 @@ fn files_deleted_while_in_view_show_as_gone() {
         }
         false
     };
-    let wait = |h: &mut crate::live_tests::Harness, name: &str, want: bool| wait_n(h, name, want, 400);
+    let wait = |h: &mut crate::test_view::Harness, name: &str, want: bool| wait_n(h, name, want, 400);
     assert!(wait(&mut h, "pic", true) && wait(&mut h, "art", true));
     // Deleted while the recent files stay in view: within a couple of seconds.
     std::fs::remove_file(&paths[0]).unwrap();

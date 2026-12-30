@@ -225,43 +225,6 @@ fn a_first_history_notification_cannot_replace_the_redo_step() {
 }
 
 #[test]
-fn live_confirmations_and_peer_notifications_settle() {
-    let mut room = crate::collab_live_tests::Room::new(figcraft_doc::Document::new("Shared"), 2, 35);
-    let shared = room.s(1).active;
-    ex(room.s(1), "file.new", json!({}));
-    for peer in 0..2 {
-        watch(room.s(peer), "writer", if peer == 0 { 1 } else { 4 });
-        watch(room.s(peer), "observer", 0);
-    }
-    let notify = |s: &mut Session, id: &str| ex(s, "plugin.event", json!({"id": id, "changes": true}));
-    for author in 0..2 {
-        let other = 1 - author;
-        let layer = rect(room.s(author), 10.0);
-        notify(room.s(author), "writer");
-        notify(room.s(author), "observer");
-        room.settle();
-        assert!(crate::plugins::pending_panel_events(room.s(author)).is_empty(), "acknowledging the local edit is silent");
-        if author == 0 {
-            ex(room.s(other), "doc.switch", json!({"index": shared}));
-        }
-        room.s(other).set_selection(vec![layer]);
-        if author == 0 {
-            assert!(event_err(room.s(other), json!({"id": "writer", "changes": true})).contains("may only read"));
-        } else {
-            assert_eq!(notify(room.s(other), "writer")["panel"]["title"], "Refresh 1");
-        }
-        let seen = notify(room.s(other), "observer");
-        assert!(seen["output"]["event"]["changes"].as_array().unwrap().contains(&json!("document")));
-        room.settle();
-        room.check();
-        for peer in 0..2 {
-            assert!(crate::plugins::pending_panel_events(room.s(peer)).is_empty());
-            assert_eq!(layer_count(room.s(peer)), 2 * (author + 1));
-        }
-    }
-}
-
-#[test]
 fn rolling_back_a_tab_close_keeps_its_open_panel() {
     let mut s = Session::new();
     watch(&mut s, "observer", 0);
@@ -323,40 +286,6 @@ fn explicit_notifications_leave_previews_open() {
     assert!(ex(&mut s, "plugin.event", notify.clone()).is_null());
     assert!(s.ds_mut().unwrap().end_preview());
     assert!(!ex(&mut s, "plugin.event", notify).is_null());
-}
-
-#[test]
-fn a_rejected_widget_redraw_consumes_the_notification() {
-    use crate::live::{Access, Event, Role, VIEW_ONLY};
-    use crate::live_tests::{info, push, serve_as, session};
-    use crate::widgets_tests::W;
-
-    let (mut s, script) = session();
-    let mut w = W::default();
-    let clicked = w.has(r#""target":"open""#);
-    let show = w.show(&panel("Watching"));
-    let render = w.render(&json!({"root": {"type": "frame", "children": [{"type": "rectangle", "target": "open"}]}}));
-    let wasm = w.build(&format!("(if {clicked} (then {show} (return (i32.const 0)))) {render}"));
-    let mut m = manifest("dial", "read", &[]);
-    m["api"] = json!(16);
-    m["widget"] = json!(true);
-    install(&mut s, m, &wasm);
-    let widget = ex(&mut s, "widget.insert", json!({"plugin": "dial", "x": 0, "y": 0}))["id"].clone();
-    let (_server, id, welcome) = serve_as(s.doc().unwrap(), Access::View);
-    ex(&mut s, "collab.join", json!({"link": "figcraft://join?host=a:1&file=f&token=t"}));
-    let mut me = info(Role::Guest, id);
-    me.access = Access::View;
-    push(&script, vec![Event::Welcome { info: me, peers: vec![] }, welcome]);
-    s.live_poll();
-    ex(&mut s, "widget.click", json!({"id": widget, "target": "open"}));
-    ex(&mut s, "select.set", json!({"ids": [widget]}));
-    let notify = json!({"id": "dial", "changes": true});
-    // A batch holds live sync until its commands have been validated. The widget redraw
-    // succeeds inside the callback, then plugin.event rejects the edit to the shared document.
-    let err = s.grouped("Panel event", |s| s.execute("plugin.event", &notify)).unwrap_err();
-    assert!(matches!(err, EngineError::Disabled(ref cmd, ref reason) if cmd == "plugin.event" && reason == VIEW_ONLY), "{err}");
-    assert!(crate::plugins::pending_panel_events(&s).is_empty());
-    assert!(ex(&mut s, "plugin.event", notify).is_null());
 }
 
 #[test]
@@ -428,50 +357,6 @@ fn a_history_notification_cannot_schedule_a_widget_timer() {
     ex(&mut s, "edit.undo", json!({}));
     assert!(event_err(&mut s, notify).contains("read-only"));
     assert!(s.plugins.timers.is_empty(), "an undo notification schedules no deferred edit");
-}
-
-#[test]
-fn a_collaborator_deleting_the_widget_closes_its_panel_without_a_callback() {
-    use crate::live::{Event, Role};
-    use crate::live_tests::{info, push, serve, session};
-    use crate::widgets_tests::W;
-    use figcraft_collab::message::{ClientMsg, ServerMsg};
-    use figcraft_collab::{Client, NoRecompute, Outgoing};
-
-    let (mut s, script) = session();
-    let mut w = W::default();
-    let clicked = w.has(r#""target":"open""#);
-    let show = w.show(&panel("Watching"));
-    let render = w.render(&json!({"root": {"type": "frame", "children": [{"type": "rectangle", "target": "open"}]}}));
-    let wasm = w.build(&format!("(if {clicked} (then {show} (return (i32.const 0)))) {render}"));
-    let mut m = manifest("dial", "write", &[]);
-    m["api"] = json!(16);
-    m["widget"] = json!(true);
-    install(&mut s, m, &wasm);
-    let widget = ex(&mut s, "widget.insert", json!({"plugin": "dial", "x": 0, "y": 0}))["id"].clone();
-    let (mut server, id, welcome) = serve(s.doc().unwrap());
-    ex(&mut s, "collab.join", json!({"link": "figcraft://join?host=a:1&file=f&token=t"}));
-    push(&script, vec![Event::Welcome { info: info(Role::Guest, id), peers: vec![] }, welcome]);
-    s.live_poll();
-    ex(&mut s, "widget.click", json!({"id": widget, "target": "open"}));
-    assert!(s.plugins.panel("dial").is_some());
-
-    let ClientMsg::Hello(h) = Client::hello("f", "", "Bo", "") else { panic!() };
-    let (bo_id, outs) = server.join(h).unwrap();
-    let Some(Outgoing::To(_, welcome)) = outs.into_iter().next() else { panic!() };
-    let mut bo = Client::join(welcome).unwrap();
-    let mut d = bo.document().clone();
-    d.remove(serde_json::from_value(widget).unwrap()).unwrap();
-    let batch = bo.edit(&d).unwrap().unwrap();
-    for o in server.receive(bo_id, batch) {
-        if let Outgoing::All(m @ ServerMsg::Changes(_)) = o {
-            bo.receive(m.clone(), &NoRecompute).unwrap();
-            push(&script, vec![Event::Sync(m)]);
-        }
-    }
-    s.live_poll();
-    assert!(s.plugins.panel("dial").is_none(), "the panel closed as the deletion arrived");
-    assert!(crate::plugins::pending_panel_events(&s).is_empty(), "nothing is left to call back");
 }
 
 #[test]
@@ -889,33 +774,6 @@ fn undoing_a_widget_s_insertion_closes_its_panel() {
     while s.ds().unwrap().doc.node(id).is_some() {
         assert!(s.undo().unwrap());
     }
-    assert!(s.plugins.panel("dial").is_none());
-}
-
-#[test]
-fn a_batch_refuses_a_live_undo_and_keeps_the_widget_s_panel() {
-    use crate::live::{Event, Role};
-    use crate::live_tests::{info, push, serve, session};
-
-    let (mut s, script) = session();
-    let (_server, id, welcome) = serve(s.doc().unwrap());
-    ex(&mut s, "collab.join", json!({"link": "figcraft://join?host=a:1&file=f&token=t"}));
-    push(&script, vec![Event::Welcome { info: info(Role::Guest, id), peers: vec![] }, welcome]);
-    s.live_poll();
-    dial(&mut s, None, r#""control""#, None);
-    let widget = ex(&mut s, "widget.insert", json!({"plugin": "dial", "x": 0, "y": 0}))["id"].clone();
-    ex(&mut s, "widget.click", json!({"id": widget, "target": "open"}));
-    let node = serde_json::from_value(widget).unwrap();
-    // Collaborators would get a live undo at once, so a batch that fails later can't take it back.
-    let result = s.grouped("Undo then fail", |s| {
-        s.execute("edit.undo", &json!({}))?;
-        Err::<(), _>(EngineError::Other("rollback".into()))
-    });
-    assert!(matches!(result, Err(EngineError::Disabled(ref id, _)) if id == "edit.undo"), "{result:?}");
-    assert!(s.doc().unwrap().node(node).is_some());
-    assert!(s.plugins.panel("dial").is_some(), "the refused undo closed no panel");
-    ex(&mut s, "edit.undo", json!({}));
-    assert!(s.doc().unwrap().node(node).is_none(), "an undo of its own still works");
     assert!(s.plugins.panel("dial").is_none());
 }
 

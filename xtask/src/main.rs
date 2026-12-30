@@ -1,11 +1,12 @@
 //! Project tasks: `cargo xtask <task>`.
 //!
-//! - `ci`      fmt check, clippy -D warnings, tests, the translation report, layers, assets, docs, wasm
-//!   check
+//! - `ci`      fmt check, clippy -D warnings, tests, the translation report, layers, offline, assets,
+//!   docs, wasm check
 //! - `test`    the workspace tests (nextest when installed) and doctests
 //! - `i18n-report` the UI strings, command labels and menu wordings each language lacks (never fails
 //!   on them: a missing translation reads English)
 //! - `layers`  crate dependency layering check
+//! - `offline` nothing reaches the network: dependencies, sources and packages (docs/offline.md)
 //! - `assets`  every file under assets/ and docs/ has a row in ATTRIBUTION.md
 //! - `docs`    no table row twice and no status-line item listed twice in ROADMAP.md and docs/*.md
 //!   (what a merge that keeps both sides leaves)
@@ -22,6 +23,7 @@
 mod docs_check;
 mod icon;
 mod layers;
+mod offline;
 
 use std::process::{Command, ExitCode, Stdio};
 
@@ -46,6 +48,7 @@ fn main() -> ExitCode {
         "test" => test(),
         "i18n-report" => i18n_report(),
         "layers" => layers::check(&root()),
+        "offline" => offline::check(&root()),
         "assets" => assets(),
         "docs" => docs_check::check(&root()),
         "parity" => parity(),
@@ -55,7 +58,7 @@ fn main() -> ExitCode {
         "plugins" => plugins(),
         "bench" => bench(args.get(1).map_or("1000,10000,50000", String::as_str)),
         _ => {
-            eprintln!("tasks: ci, test, i18n-report, layers, assets, docs, parity, version [set X.Y.Z], icon, wasm, plugins, bench [SIZES]");
+            eprintln!("tasks: ci, test, i18n-report, layers, offline, assets, docs, parity, version [set X.Y.Z], icon, wasm, plugins, bench [SIZES]");
             task == "help"
         }
     };
@@ -68,6 +71,7 @@ fn ci() -> bool {
         && test()
         && i18n_report()
         && layers::check(&root())
+        && offline::check(&root())
         && assets()
         && docs_check::check(&root())
         && wasm()
@@ -100,9 +104,7 @@ fn wasm() -> bool {
         "--target",
         "wasm32-unknown-unknown",
         "-p",
-        "figcraft-collab",
-        "-p",
-        "figcraft-collab-net",
+        "figcraft-merge",
         "-p",
         "figcraft-engine",
         "-p",

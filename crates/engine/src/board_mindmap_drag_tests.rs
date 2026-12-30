@@ -10,7 +10,6 @@ use serde_json::json;
 use crate::Session;
 use crate::board_mindmap_tests::{bx, map};
 use crate::board_tests::{board, id};
-use crate::collab_live_tests::Room;
 use crate::tools::{PointerEvent, PointerKind};
 
 fn add(s: &mut Session, node: NodeId) -> NodeId {
@@ -182,19 +181,6 @@ fn where_it_is_let_go_decides_not_the_last_move() {
 }
 
 #[test]
-fn a_node_detached_in_a_live_session_reaches_everyone() {
-    let mut s = board();
-    let (root, [_, _, c], _) = map(&mut s);
-    let deep = add(&mut s, c);
-    let far = bx(&s, root).center() + Vec2::new(0.0, 2000.0);
-    let mut room = Room::new(s.doc().unwrap().clone(), 2, 12);
-    drag(room.s(0), c, |_| far);
-    room.settle();
-    room.check();
-    assert_eq!((parent_in(room.server.document(), c), parent_in(room.server.document(), deep)), (None, Some(c)));
-}
-
-#[test]
 fn a_drop_between_two_siblings_goes_between_them_with_a_line_shown() {
     let mut s = board();
     let (root, [a, b, c], _) = map(&mut s);
@@ -222,17 +208,6 @@ fn a_node_dropped_on_the_other_side_lays_out_there() {
     drag(&mut s, right, on(left));
     assert_eq!(parent(&s, right), Some(left));
     assert!(bx(&s, right).x1 < bx(&s, left).x0, "on its new parent's side: {:?} of {:?}", bx(&s, right), bx(&s, left));
-}
-
-#[test]
-fn a_drag_in_a_live_session_reaches_everyone() {
-    let mut s = board();
-    let (_, [a, _, c], _) = map(&mut s);
-    let mut room = Room::new(s.doc().unwrap().clone(), 2, 11);
-    drag(room.s(0), c, on(a));
-    room.settle();
-    room.check();
-    assert_eq!(parent_in(room.server.document(), c), Some(a));
 }
 
 #[test]

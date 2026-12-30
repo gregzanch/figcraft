@@ -1,6 +1,5 @@
 //! Pair original design paints with full-resolution embedded PNGs from a user-supplied SVG.
-//! Match unlabelled artwork against the adjusted original pixels. A version-pinned export of a
-//! single image-painted leaf can also identify that source and its settings directly.
+//! Match unlabelled artwork against the adjusted original pixels.
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -137,37 +136,6 @@ pub struct MatchedRows {
     pub notes: Vec<String>,
 }
 
-/// Evidence for a source export of a single image-painted leaf, at the same file version
-/// as its metadata. A frame's set of filters cannot identify the raster in its SVG.
-pub struct ExportedImagePaint {
-    reference: String,
-    cache_key: String,
-}
-
-impl ExportedImagePaint {
-    #[cfg(any(not(target_arch = "wasm32"), test))]
-    pub(super) fn from_leaf(node: &Value) -> Option<Self> {
-        if node["type"] != "RECTANGLE"
-            || node["visible"] == false
-            || node["isMask"] == true
-            || ["children", "effects", "strokes"].iter().any(|k| node[*k].as_array().is_some_and(|v| !v.is_empty()))
-        {
-            return None;
-        }
-        let [paint] = node["fills"].as_array()?.as_slice() else { return None };
-        if paint["type"] != "IMAGE" || paint["visible"] == false {
-            return None;
-        }
-        let reference = paint["imageRef"].as_str()?;
-        let mut filters: ImageFilters = serde_json::from_value(paint["filters"].clone()).ok()?;
-        filters.contrast *= 0.3;
-        Some(Self { reference: reference.into(), cache_key: cache_name(reference, filters)? })
-    }
-    pub fn key(&self) -> &str {
-        &self.cache_key
-    }
-}
-
 fn image_labels(rendered: &Document) -> BTreeMap<&str, BTreeSet<&str>> {
     let mut labels = BTreeMap::<&str, BTreeSet<&str>>::new();
     for n in rendered.nodes() {
@@ -180,12 +148,12 @@ fn image_labels(rendered: &Document) -> BTreeMap<&str, BTreeSet<&str>> {
     labels
 }
 
-pub fn match_rows(doc: &Document, svg: &[u8], leaf: Option<&ExportedImagePaint>) -> std::result::Result<MatchedRows, String> {
-    SourceMatcher::new(doc).match_rows(svg, leaf)
+pub fn match_rows(doc: &Document, svg: &[u8]) -> std::result::Result<MatchedRows, String> {
+    SourceMatcher::new(doc).match_rows(svg)
 }
 
-/// Reuse verified references and decoded signatures across the leaf exports of one paste.
-pub struct SourceMatcher<'a> {
+/// The originals' verified references and decoded signatures, and the pixels left to compare.
+struct SourceMatcher<'a> {
     doc: &'a Document,
     references: BTreeMap<String, String>,
     signatures: BTreeMap<String, Arc<Signature>>,
@@ -193,7 +161,7 @@ pub struct SourceMatcher<'a> {
 }
 
 impl<'a> SourceMatcher<'a> {
-    pub fn new(doc: &'a Document) -> Self {
+    fn new(doc: &'a Document) -> Self {
         Self { doc, references: BTreeMap::new(), signatures: BTreeMap::new(), remaining: MAX_TOTAL_PIXELS }
     }
 
@@ -202,22 +170,9 @@ impl<'a> SourceMatcher<'a> {
         Ok(())
     }
 
-    fn original(
-        &mut self,
-        hash: &str,
-        uses: Vec<(ImageFilters, Geometry)>,
-        data: &ImageData,
-        leaf: Option<&ExportedImagePaint>,
-    ) -> std::result::Result<Option<Original>, String> {
+    fn original(&mut self, hash: &str, uses: Vec<(ImageFilters, Geometry)>, data: &ImageData) -> std::result::Result<Option<Original>, String> {
         let pixels = u64::from(data.width) * u64::from(data.height);
         if data.byte_len() > MAX_BYTES as u64 || pixels > MAX_PIXELS || figcraft_format::rest::is_missing_image(data) {
-            return Ok(None);
-        }
-        if let Some(leaf) = leaf
-            && !uses.iter().any(|(filters, _)| {
-                !filters.model.is_native() && cache_name(&leaf.reference, filters.rendition_settings()).as_deref() == Some(leaf.key())
-            })
-        {
             return Ok(None);
         }
         let key = if let Some(reference) = self.references.get(hash) {
@@ -228,9 +183,6 @@ impl<'a> SourceMatcher<'a> {
             self.references.insert(hash.to_owned(), reference.clone());
             reference
         };
-        if leaf.is_some_and(|leaf| leaf.reference != key) {
-            return Ok(None);
-        }
         let signature = if let Some(signature) = self.signatures.get(hash) {
             Arc::clone(signature)
         } else {
@@ -242,7 +194,7 @@ impl<'a> SourceMatcher<'a> {
         Ok(Some(Original { asset: hash.to_owned(), key, signature, uses }))
     }
 
-    pub fn match_rows(&mut self, svg: &[u8], leaf: Option<&ExportedImagePaint>) -> std::result::Result<MatchedRows, String> {
+    fn match_rows(&mut self, svg: &[u8]) -> std::result::Result<MatchedRows, String> {
         let doc = self.doc;
         if svg.len() > figcraft_svg::svg_input_byte_limit() {
             return Err("source SVG exceeds the import size limit".into());
@@ -266,15 +218,12 @@ impl<'a> SourceMatcher<'a> {
         }
         let pixels = |d: &ImageData| u64::from(d.width) * u64::from(d.height);
         let mut originals = BTreeMap::<(u32, u32), Vec<Original>>::new();
-        if leaf.is_some() && (export_uses.len() != 1 || !imported.notes.is_empty()) {
-            return Ok(MatchedRows { rows: Vec::new(), unmatched: export_uses.len(), notes: imported.notes });
-        }
         let sizes: BTreeSet<_> = export_uses.keys().filter_map(|k| rendered.images.get(*k)).map(|d| (d.width, d.height)).collect();
         for (hash, uses) in original_uses {
             let Some(data) = doc.images.get(hash) else { continue };
             let size = (data.width, data.height);
             if sizes.contains(&size)
-                && let Some(original) = self.original(hash, uses, data, leaf)?
+                && let Some(original) = self.original(hash, uses, data)?
             {
                 originals.entry(size).or_default().push(original);
             }
@@ -312,9 +261,6 @@ impl<'a> SourceMatcher<'a> {
             let mut sources: Vec<_> = candidates
                 .iter()
                 .filter(|c| {
-                    if let Some(leaf) = leaf {
-                        return leaf.reference == c.key && c.signature.alpha == sig.alpha;
-                    }
                     let bound = labels.get(hash).is_some_and(|names| names.contains(c.key.as_str()));
                     c.signature.alpha == sig.alpha && (bound || c.signature.matches(&sig))
                 })
@@ -340,9 +286,6 @@ impl<'a> SourceMatcher<'a> {
                     }
                     let external = filters.rendition_settings();
                     let Some(key) = cache_name(&c.key, external) else { continue };
-                    if leaf.is_some_and(|leaf| leaf.key() != key) {
-                        continue;
-                    }
                     if uses.iter().any(|g| shape.same(g)) {
                         geometry.insert(key.clone());
                     }
@@ -360,11 +303,8 @@ impl<'a> SourceMatcher<'a> {
                 continue;
             };
             let source = original.key.clone();
-            let identified = leaf.is_some_and(|paint| paint.reference == source && paint.key() == key);
-            if !identified {
-                self.spend(2 * pixels(data))?;
-            }
-            if !identified && !doc.images.get(&original.asset).is_some_and(|original| derived_pixels(original, actual, data)) {
+            self.spend(2 * pixels(data))?;
+            if !doc.images.get(&original.asset).is_some_and(|original| derived_pixels(original, actual, data)) {
                 skipped += 1;
                 continue;
             }
@@ -435,7 +375,7 @@ pub(super) fn run(s: &mut Session, p: &Value) -> Result<Value> {
     } else {
         return Err(bad(CMD, "pass the source SVG as path or base64 data"));
     };
-    let MatchedRows { rows, unmatched: skipped, notes } = match_rows(s.doc()?, &bytes, None).map_err(|m| bad(CMD, m))?;
+    let MatchedRows { rows, unmatched: skipped, notes } = match_rows(s.doc()?, &bytes).map_err(|m| bad(CMD, m))?;
     let matched = rows.len();
     let rows = Value::Array(rows);
     let applied = if matched > 0 { super::design_images::apply_renditions(s.doc_mut()?, &rows).map_err(|m| bad(CMD, m))? } else { 0 };
@@ -500,51 +440,13 @@ mod tests {
         hidden.id = doc.alloc_id();
         hidden.visible = false;
         doc.insert(hidden, doc.pages[0], None).unwrap();
-        let MatchedRows { rows, unmatched: skipped, .. } = match_rows(&doc, svg.as_bytes(), None).unwrap();
+        let MatchedRows { rows, unmatched: skipped, .. } = match_rows(&doc, svg.as_bytes()).unwrap();
         assert_eq!((rows.len(), skipped), (1, 0));
         assert_eq!(rows[0]["imageRef"], key);
         assert!((rows[0]["filters"]["tint"].as_f64().unwrap() + 0.1).abs() < 1.0e-5);
         assert_eq!(STANDARD.decode(rows[0]["data"].as_str().unwrap()).unwrap(), adjusted(&doc));
         assert_eq!(super::super::design_images::apply_renditions(&mut doc, &Value::Array(rows)).unwrap(), 2);
     }
-    #[test]
-    fn a_leaf_export_only_matches_its_own_reference_and_settings() {
-        let (doc, reference, svg) = fixture();
-        let external = requested(&doc)[0].1;
-        let leaf = |exposure| {
-            ExportedImagePaint::from_leaf(&json!({"type":"RECTANGLE",
-            "fills":[{"type":"IMAGE","imageRef":reference,"filters":{"exposure":exposure,"tint":external.tint}}]}))
-            .unwrap()
-        };
-        let svg = svg.replace(&STANDARD.encode(adjusted(&doc)), &STANDARD.encode(png(30)));
-        assert!(match_rows(&doc, svg.as_bytes(), None).unwrap().rows.is_empty());
-        assert_eq!(match_rows(&doc, svg.as_bytes(), Some(&leaf(external.exposure))).unwrap().rows.len(), 1);
-        assert!(match_rows(&doc, svg.as_bytes(), Some(&leaf(-0.5))).unwrap().rows.is_empty());
-    }
-
-    #[test]
-    fn leaf_exports_only_prepare_the_matching_original_once() {
-        let (mut doc, reference, svg) = fixture();
-        let node = doc.get(doc.pages[0]).unwrap().children[0];
-        let mut other = doc.get(node).unwrap().clone();
-        other.id = doc.alloc_id();
-        let (asset, _, _) = figcraft_format::add_image(&mut doc, png(11)).unwrap();
-        let PaintKind::Image(p) = &mut other.fills[0].kind else { panic!("fixture requires an image fill") };
-        p.image = asset;
-        doc.insert(other, doc.pages[0], None).unwrap();
-        let paint = ExportedImagePaint::from_leaf(
-            &json!({"type":"RECTANGLE","fills":[{"type":"IMAGE","imageRef":reference,"filters":{"exposure":0.2,"tint":-0.1}}]}),
-        )
-        .unwrap();
-        let mut matcher = SourceMatcher::new(&doc);
-        matcher.remaining = 3 * 32 * 24;
-        for _ in 0..2 {
-            assert_eq!(matcher.match_rows(svg.as_bytes(), Some(&paint)).unwrap().rows.len(), 1);
-        }
-        assert_eq!(matcher.signatures.len(), 1);
-        assert_eq!(matcher.remaining, 0);
-    }
-
     #[test]
     fn visual_correlation_alone_cannot_bind_a_rendition() {
         let (doc, _, svg) = fixture();
@@ -553,13 +455,13 @@ mod tests {
         let mut bytes = std::io::Cursor::new(Vec::new());
         other.write_to(&mut bytes, ImageFormat::Png).unwrap();
         let svg = svg.replace(&STANDARD.encode(adjusted(&doc)), &STANDARD.encode(bytes.get_ref()));
-        let result = match_rows(&doc, svg.as_bytes(), None).unwrap();
+        let result = match_rows(&doc, svg.as_bytes()).unwrap();
         assert!(result.rows.is_empty());
         assert_eq!(result.unmatched, 1);
     }
     #[test]
     fn a_frame_with_one_filtered_key_cannot_bind_a_different_visible_image() {
-        let (mut doc, key, svg) = fixture();
+        let (mut doc, _, svg) = fixture();
         let filtered = adjusted(&doc);
         let root = doc.get(doc.pages[0]).unwrap().children[0];
         doc.get_mut(root).unwrap().visible = false;
@@ -567,10 +469,8 @@ mod tests {
         let mut visible = Node::new(doc.alloc_id(), NodeKind::Rectangle, "Unfiltered", 32., 24.);
         visible.fills = vec![figcraft_color::Paint::image(asset, ImageScaleMode::Fill)];
         doc.insert(visible, doc.pages[0], None).unwrap();
-        let layer = json!({"type":"FRAME","children":[{"type":"RECTANGLE","visible":false,"fills":[{"type":"IMAGE","imageRef":key,"filters":{"exposure":0.2}}]}, {"type":"RECTANGLE","fills":[{"type":"IMAGE"}]}]});
-        assert!(ExportedImagePaint::from_leaf(&layer).is_none());
         let svg = svg.replace(&STANDARD.encode(filtered), &STANDARD.encode(png(30)));
-        assert!(match_rows(&doc, svg.as_bytes(), None).unwrap().rows.is_empty());
+        assert!(match_rows(&doc, svg.as_bytes()).unwrap().rows.is_empty());
     }
 
     #[test]
@@ -583,7 +483,7 @@ mod tests {
             i.filters.exposure = 0.7;
         }
         doc.insert(second, doc.pages[0], None).unwrap();
-        let MatchedRows { rows, unmatched: skipped, .. } = match_rows(&doc, svg.as_bytes(), None).unwrap();
+        let MatchedRows { rows, unmatched: skipped, .. } = match_rows(&doc, svg.as_bytes()).unwrap();
         assert!(rows.is_empty());
         assert_eq!(skipped, 1);
     }

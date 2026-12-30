@@ -47,8 +47,6 @@ pub struct PresentWindow {
 struct Host {
     /// It plays the file in front, so it may change it (device, responsive) and show its comments.
     live: bool,
-    /// The window only presents ([`crate::view_only`]).
-    view_only: bool,
     /// In an OS window of its own ([`PresentWindow`]).
     window: bool,
     /// The presentation can move into a window of its own.
@@ -76,11 +74,9 @@ pub struct PresentTab {
     pub page_name: String,
 }
 
-/// The full-window presenter (while `app.ui.present` is set). Escape or Close ends it, unless the
-/// window only presents ([`crate::view_only`]).
+/// The full-window presenter (while `app.ui.present` is set). Escape or Close ends it.
 pub fn show(app: &mut FigApp, ui: &mut Ui) {
     let now = ui.ctx().input(|i| i.time);
-    let view_only = app.ui.view_only.is_some();
     let Some(mut pres) = app.ui.present.take() else { return };
     // A tab can play a file that is closed or not in front. Then it must not read or change
     // the file in front.
@@ -91,12 +87,9 @@ pub fn show(app: &mut FigApp, ui: &mut Ui) {
     // Only a presentation of an open file can move into a window of its own, which follows it.
     let tab_file = app.ui.present_active.and_then(|id| app.ui.presents.iter().find(|t| t.id == id)).map(|t| t.doc_uid);
     let file_open = tab_file.map_or(app.session.ds().is_ok(), |uid| app.session.docs.iter().any(|d| d.uid == uid));
-    let pop = !view_only && file_open && pops_out(ui.ctx());
-    let ended = full(app, ui, &mut pres, Host { live, view_only, window: false, pop, owner: None });
+    let pop = file_open && pops_out(ui.ctx());
+    let ended = full(app, ui, &mut pres, Host { live, window: false, pop, owner: None });
     app.ui.present = Some(pres);
-    if view_only {
-        return;
-    }
     match ended {
         Some(Ended::Close) => match app.ui.present_active {
             Some(id) => {
@@ -138,11 +131,6 @@ fn present_viewport() -> egui::ViewportId {
 /// end it, and so does closing its file. Where the app can't open another window (the browser) it
 /// moves into a presentation tab instead, and says so.
 pub fn show_window(app: &mut FigApp, ctx: &egui::Context) {
-    // A window that only presents has no editor to present beside ([`crate::view_only`]).
-    if app.ui.view_only.is_some() {
-        app.ui.present_window = None;
-        return;
-    }
     let Some(mut w) = app.ui.present_window.take() else { return };
     let Some((doc, page)) = app.session.docs.iter().find(|d| d.uid == w.doc_uid).map(|d| (d.doc.clone(), d.page)) else { return };
     let live = app.session.ds().is_ok_and(|ds| ds.uid == w.doc_uid);
@@ -188,7 +176,7 @@ pub fn show_window(app: &mut FigApp, ctx: &egui::Context) {
         // What it says (a refused device change, a copied link) shows here, not in the editor's
         // window it may cover; the notifications keep it as they keep every toast.
         let editor_toast = app.ui.toast.take();
-        ended = full(app, ui, &mut w.pres, Host { live, view_only: false, window: true, pop: false, owner: Some(w.doc_uid) });
+        ended = full(app, ui, &mut w.pres, Host { live, window: true, pop: false, owner: Some(w.doc_uid) });
         if let Some((msg, _)) = std::mem::replace(&mut app.ui.toast, editor_toast) {
             w.toast = Some((msg, now + crate::clock::TOAST_SECS));
         }
@@ -239,7 +227,7 @@ fn drag_by_bar(ui: &mut Ui, bar_h: f32) {
 fn full(app: &mut FigApp, ui: &mut Ui, pres: &mut Presenter, host: Host) -> Option<Ended> {
     let ctx = ui.ctx().clone();
     let now = ctx.input(|i| i.time);
-    let Host { live, view_only, window, pop, owner } = host;
+    let Host { live, window, pop, owner } = host;
     // Escape with a menu open (Options, the flows, the devices) closes the menu, not the
     // presentation.
     let menu_open = egui::Popup::is_any_open(&ctx);
@@ -283,7 +271,7 @@ fn full(app: &mut FigApp, ui: &mut Ui, pres: &mut Presenter, host: Host) -> Opti
         }
     }
     let float_w = if sides.overlay { sides.comments.max(sides.inspect) } else { 0.0 };
-    let chrome = Chrome { keys: !typing, view_only, pop: pop.then_some(false), covered_right: float_w, ..FULL };
+    let chrome = Chrome { keys: !typing, pop: pop.then_some(false), covered_right: float_w, ..FULL };
     // The player's room, beside the side panels: comment popovers stay inside it.
     let mut area = ctx.content_rect();
     egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
@@ -302,7 +290,7 @@ fn full(app: &mut FigApp, ui: &mut Ui, pres: &mut Presenter, host: Host) -> Opti
         }
     }
     let moved = picked.is_some_and(|p| show_picked(app, pres, p, now));
-    let picked_device = if pres.view.hide_ui { None } else { navigation_bar(pres, &ctx, now, !view_only) };
+    let picked_device = if pres.view.hide_ui { None } else { navigation_bar(pres, &ctx, now) };
     // Keys the prototype left alone: C shows the comments, F fills the screen.
     if !typing {
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::C)) {
@@ -312,10 +300,6 @@ fn full(app: &mut FigApp, ui: &mut Ui, pres: &mut Presenter, host: Host) -> Opti
             let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
         }
-    }
-    // A window that only presents changes nothing in the file: no comments, no responsive choice.
-    if view_only && matches!(action, Some(BarAction::Comments | BarAction::Responsive(_))) {
-        action = None;
     }
     match action {
         Some(BarAction::Comments) => pres.view.comments = !pres.view.comments,
@@ -418,7 +402,7 @@ fn settings_for(app: &mut FigApp, owner: Option<u64>, p: &Presenter, mut params:
 /// `devices`: the file may change) and scale. The selected device is returned to the caller so it
 /// can go through the normal document command (and undo/save) rather than changing only the
 /// player's copy.
-fn navigation_bar(p: &mut Presenter, ctx: &egui::Context, now: f64, devices: bool) -> Option<String> {
+fn navigation_bar(p: &mut Presenter, ctx: &egui::Context, now: f64) -> Option<String> {
     let t = Tokens::get(ctx);
     let doc = p.doc.as_ref()?;
     let frames = doc.top_frames(doc.page_of(p.current).unwrap_or(p.current));
@@ -462,9 +446,7 @@ fn navigation_bar(p: &mut Presenter, ctx: &egui::Context, now: f64, devices: boo
                             navigate = next;
                         }
                         ui.separator();
-                        if devices {
-                            device_choice = device_menu(ui, &settings, t.icon_secondary);
-                        }
+                        device_choice = device_menu(ui, &settings, t.icon_secondary);
                         let scale_menu = ui.menu_button(format!("{}    ", tr(p.view.scale.label(settings.device().is_some()))), |ui| {
                             navigation_menu(ui, |ui| {
                                 for scale in PresentScale::options(settings.device().is_some()) {
@@ -546,21 +528,21 @@ fn poll_pads(app: &mut FigApp, p: &mut Presenter, ctx: &egui::Context) {
     crate::repaint_in(ctx, PAD_POLL_SECS);
 }
 
-/// After a player's frame: the links it opens, the widget clicks it took and the widget timers due
+/// After a player's frame: the links it fires, the widget clicks it took and the widget timers due
 /// on its copy. Every link waits in
-/// [`link_notice`] — to a website or to the mail app (#1096). Skipping the notice opens at once
+/// [`link_notice`], which copies it (the app opens nothing outside itself). Skipping the notice copies at once
 /// only a link the viewer's own click, press, drag or key fired, one per frame, and never while a
-/// notice shows: a delay or the pointer passing over a layer never opens anything unasked. A
+/// notice shows: a delay or the pointer passing over a layer never touches the clipboard unasked. A
 /// further link that fires while the notice shows is dropped, whatever fired it.
 fn finish(app: &mut FigApp, ctx: &egui::Context, p: &mut Presenter) {
     let skipped = app.session.prefs.link_notice_skipped;
-    let mut opened = false;
-    for (u, asked, new_tab) in p.urls.drain(..) {
-        if skipped && asked && !opened && p.link_notice.is_none() {
-            open_link(app, &u, new_tab);
-            opened = true;
+    let mut copied = false;
+    for (u, asked) in p.urls.drain(..) {
+        if skipped && asked && !copied && p.link_notice.is_none() {
+            app.copy_link(&u);
+            copied = true;
         } else if p.link_notice.is_none() {
-            p.link_notice = Some((u, (asked && !skipped).then_some(false), new_tab));
+            p.link_notice = Some((u, (asked && !skipped).then_some(false)));
             // A press under way ends here: its release would otherwise reach the prototype
             // behind the notice, which takes no input while it shows.
             p.press = None;
@@ -580,37 +562,16 @@ fn finish(app: &mut FigApp, ctx: &egui::Context, p: &mut Presenter) {
     }
 }
 
-/// Open `url` as its Open link action says: in a new tab, or in place of the prototype where the
-/// platform can send the viewer elsewhere (the web build's own tab).
-fn open_link(app: &mut FigApp, url: &str, new_tab: bool) {
-    if new_tab {
-        app.services.open_url(url);
-    } else {
-        app.services.open_url_here(url);
-    }
-}
-
-/// Whether `url` is an `http` or `https` link (of the openable URLs, the others are `mailto:`;
-/// [`figcraft_engine::doc_urls`]).
-fn goes_to_a_website(url: &str) -> bool {
-    url.trim().split_once(':').is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
-}
-
-/// The notice before a link leaves the prototype — for a website, or for the mail app: the link,
-/// "Don't show this again" for a link the viewer fired (saved with the preferences when Open link
-/// is pressed), Open link and Cancel. Escape or the close button cancels.
+/// The notice for a link that leads out of the prototype, to a website or a mail address: the link,
+/// "Don't show this again" for a link the viewer fired (saved with the preferences when Copy link
+/// is pressed), Copy link and Cancel. Escape or the close button cancels.
 fn link_notice(app: &mut FigApp, p: &mut Presenter, ctx: &egui::Context, id: Id) {
-    let Some((url, skip, _)) = p.link_notice.as_mut() else { return };
+    let Some((url, skip)) = p.link_notice.as_mut() else { return };
     let t = Tokens::get(ctx);
     let (mut open, mut go, mut cancel) = (true, false, false);
     crate::dialogs::window(tr("Leaving the prototype"), ctx).id(id).open(&mut open).show(ctx, |ui| {
         ui.set_width(340.0);
-        let what = if goes_to_a_website(url) {
-            tr("This link opens a website outside the prototype:")
-        } else {
-            tr("This link opens your mail app to write a message:")
-        };
-        widgets::label(ui, what, t.text);
+        widgets::label(ui, tr("This link leads outside the prototype. Copy it to open it yourself:"), t.text);
         ui.add(egui::Label::new(egui::RichText::new(url.as_str()).font(regular(11.0)).color(t.text_secondary)).wrap());
         ui.add_space(8.0);
         if let Some(skip) = skip.as_mut()
@@ -620,17 +581,17 @@ fn link_notice(app: &mut FigApp, p: &mut Presenter, ctx: &egui::Context, id: Id)
         }
         ui.add_space(12.0);
         ui.horizontal(|ui| {
-            go = widgets::button(ui, tr("Open link"), true, true).clicked();
+            go = widgets::button(ui, tr("Copy link"), true, true).clicked();
             cancel = widgets::button(ui, tr("Cancel"), false, true).clicked();
         });
     });
     cancel |= !open || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
     if go {
-        let Some((url, skip, new_tab)) = p.link_notice.take() else { return };
+        let Some((url, skip)) = p.link_notice.take() else { return };
         if skip == Some(true) {
             app.run("proto.linkNotice", json!({"show": false}));
         }
-        open_link(app, &url, new_tab);
+        app.copy_link(&url);
     } else if cancel {
         p.link_notice = None;
     }
@@ -1064,7 +1025,6 @@ pub fn show_pane(app: &mut FigApp, ctx: &egui::Context) {
         pad: 12.0,
         round: if windowed { 0 } else { style.visuals.window_corner_radius.nw },
         keys: windowed || !typing,
-        view_only: false,
         pop: can_pop.then_some(windowed),
         covered_right: 0.0,
         follow: pane.follow,

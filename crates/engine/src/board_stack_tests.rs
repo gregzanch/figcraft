@@ -8,7 +8,6 @@ use serde_json::json;
 use crate::Session;
 use crate::board::{STACK_MAX, stack_of, stack_stickies};
 use crate::board_tests::{board, id, node};
-use crate::collab_live_tests::Room;
 use crate::tools::{PointerEvent, PointerKind};
 
 fn sticky(s: &mut Session, x: f64, y: f64) -> NodeId {
@@ -218,7 +217,7 @@ fn board_stack_takes_stickies_and_stacks_and_refuses_the_rest() {
 }
 
 #[test]
-fn a_stack_saves_and_syncs() {
+fn a_stack_saves_and_takes_a_sticky_dropped_on_it() {
     let mut s = board();
     let ids = (0..2).map(|i| sticky(&mut s, f64::from(i) * 400.0, 0.0)).collect::<Vec<_>>();
     let k = id(&s.execute("board.stack", &json!({"ids": ids})).unwrap(), "id");
@@ -227,16 +226,12 @@ fn a_stack_saves_and_syncs() {
     assert_eq!(back.node(k).unwrap().board, Some(BoardItem::Stack { layout: StackLayout::Fan }));
     assert_eq!(stack_stickies(&back, k), ids);
 
-    let mut room = Room::new(s.doc().unwrap().clone(), 2, 11);
-    let c = id(&room.s(1).execute("board.sticky", &json!({"x": 900, "y": 600})).unwrap(), "id");
-    room.settle();
-    let d = room.s(1).doc().unwrap().world_bounds(k).unwrap().center() - room.s(1).doc().unwrap().world_bounds(c).unwrap().center();
-    room.s(1).execute("transform.move", &json!({"ids": [c], "dx": d.x, "dy": d.y})).unwrap();
-    room.s(0).execute("board.stackLayout", &json!({"id": k, "layout": "pile"})).unwrap();
-    room.settle();
-    room.check();
-    let doc = room.server.document();
-    assert_eq!(stack_stickies(doc, k), [ids[0], ids[1], c], "the peer's drop reached everyone");
+    let c = id(&s.execute("board.sticky", &json!({"x": 900, "y": 600})).unwrap(), "id");
+    let d = s.doc().unwrap().world_bounds(k).unwrap().center() - s.doc().unwrap().world_bounds(c).unwrap().center();
+    s.execute("transform.move", &json!({"ids": [c], "dx": d.x, "dy": d.y})).unwrap();
+    s.execute("board.stackLayout", &json!({"id": k, "layout": "pile"})).unwrap();
+    let doc = s.doc().unwrap();
+    assert_eq!(stack_stickies(doc, k), [ids[0], ids[1], c]);
     assert_eq!(doc.node(k).unwrap().board, Some(BoardItem::Stack { layout: StackLayout::Pile }));
 }
 

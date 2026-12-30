@@ -40,7 +40,6 @@ pub enum Access {
 pub struct Roots {
     read: Vec<PathBuf>,
     write: Vec<PathBuf>,
-    allowed_servers: Vec<String>,
 }
 
 impl Roots {
@@ -56,23 +55,12 @@ impl Roots {
                 })
                 .collect::<std::result::Result<Vec<_>, String>>()
         };
-        Ok(Self { read: resolve("--automation-read-root", read)?, write: resolve("--automation-write-root", write)?, allowed_servers: Vec::new() })
+        Ok(Self { read: resolve("--automation-read-root", read)?, write: resolve("--automation-write-root", write)? })
     }
 
     /// Roots that let nothing be read or written: for agents whose folders couldn't be opened.
     pub fn none() -> Self {
-        Self { read: Vec::new(), write: Vec::new(), allowed_servers: Vec::new() }
-    }
-
-    /// Also allow headless collaboration joins to explicitly approved servers.
-    pub fn with_allowed_servers(mut self, servers: Vec<String>) -> Self {
-        self.allowed_servers = servers;
-        self
-    }
-
-    /// Servers an automation session may join through its collaboration link.
-    pub fn allowed_servers(&self) -> &[String] {
-        &self.allowed_servers
+        Self { read: Vec::new(), write: Vec::new() }
     }
 
     /// The resolved path to use for `access` to `path`, or why it is refused.
@@ -118,8 +106,7 @@ impl Roots {
         let list = |v: &[PathBuf]| v.iter().map(|p| shown(p)).collect::<Vec<_>>();
         serde_json::json!({
             "read": list(&[self.read.as_slice(), self.write.as_slice()].concat()),
-            "write": list(&self.write),
-            "allowedServers": self.allowed_servers
+            "write": list(&self.write)
         })
     }
 
@@ -131,97 +118,23 @@ impl Roots {
     }
 }
 
-/// The `agent_folders` answer (`agent.folders`) for requests confined to `roots`: the suite's
-/// `{read_folder, write_folder}` (`null` for a direction they may not use) with `confined`
-/// (`false`: not confined, as on the `--control` channel of an app started without roots) and
-/// `roots`, every folder they may read and write ([`Roots::to_json`], `null` when not confined).
+/// The `agent_folders` answer for requests confined to `roots`: `{read_folder, write_folder}`
+/// (`null` for a direction they may not use) with `confined` (`false`: no roots) and `roots`, every
+/// folder they may read and write ([`Roots::to_json`], `null` when not confined).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn folders_answer(roots: Option<&Roots>) -> serde_json::Value {
-    let mut folders = craft_control::agents::AgentFolders::default();
     // As the person typed them, without the `\\?\` a resolved Windows path carries.
-    if let Some((read, write)) = roots.map(Roots::folders) {
-        folders.read = read.map(|p| PathBuf::from(shown(p)));
-        folders.write = write.map(|p| PathBuf::from(shown(p)));
-    }
-    let mut answer = craft_control::agents::folders_answer(&folders);
-    answer["confined"] = serde_json::json!(roots.is_some());
-    answer["roots"] = roots.map_or(serde_json::Value::Null, Roots::to_json);
-    answer
-}
-
-/// The key under which `figcraft-cli mcp` sends the open window the roots it was given, with the
-/// request's own parameters under [`WITHIN_PARAMS`]: only `method` and `params` reach the window's
-/// agents forwarder, which takes them apart again ([`unwrap_within`]).
-pub const WITHIN: &str = "automationWithin";
-/// The request's own parameters beside [`WITHIN`].
-pub const WITHIN_PARAMS: &str = "automationParams";
-/// What `figcraft-cli mcp` asks the open window right after signing in, before it sends a call
-/// with its roots ([`wrap_within`]): only a window whose agents forwarder checks them
-/// ([`lies_within`]) answers `{"within": true}`. An older one doesn't know the request, and gets no
-/// call, as it would run the wrapped parameters as they are and confine nothing to the roots.
-pub const WITHIN_PROBE: &str = "agent.within";
-
-/// `params` sent with `within` (a [`Roots::to_json`]): the window runs the request only while the
-/// folders it confines the request to lie inside them ([`lies_within`]).
-pub fn wrap_within(params: serde_json::Value, within: &serde_json::Value) -> serde_json::Value {
-    serde_json::json!({ WITHIN: within, WITHIN_PARAMS: params })
-}
-
-/// `params` as [`wrap_within`] sent them, and the roots they came with; anything else as it is.
-pub fn unwrap_within(params: serde_json::Value) -> (serde_json::Value, Option<serde_json::Value>) {
-    match params {
-        serde_json::Value::Object(mut fields) if fields.len() == 2 && fields.contains_key(WITHIN) && fields.contains_key(WITHIN_PARAMS) => {
-            let within = fields.remove(WITHIN);
-            (fields.remove(WITHIN_PARAMS).unwrap_or_default(), within)
-        }
-        other => (other, None),
-    }
-}
-
-/// Whether a request confined to `roots` (`None`: not confined) stays inside `within`, the roots
-/// the sender was given ([`wrap_within`]): every folder it may read inside one `within` may read,
-/// every folder it may write inside one `within` may write. Checked with the very roots the request
-/// then runs under, so nothing can change them between the check and the run (rule 18). The folders
-/// in `within` come with the request, so they are compared by name and never looked up on disk
-/// (a lookup of a network path would contact that computer, #1094): each must be absolute, without
-/// `.` or `..`, as the sender's own resolved roots are, and anything else is refused.
-pub fn lies_within(roots: Option<&Roots>, within: &serde_json::Value) -> std::result::Result<(), String> {
-    let refuse = |why: String| Err(format!("this request may reach files outside the folders `figcraft-cli mcp` was given: {why}"));
-    let Some(roots) = roots else {
-        return refuse("the window doesn't confine it to any folder".into());
-    };
-    let list = |key: &str| -> Option<Vec<String>> { within.get(key)?.as_array()?.iter().map(|p| p.as_str().map(str::to_string)).collect() };
-    let (Some(read), Some(write)) = (list("read"), list("write")) else {
-        return refuse(format!("no folders came with it ({within})"));
-    };
-    let named = |dirs: Vec<String>| -> std::result::Result<Vec<PathBuf>, String> {
-        dirs.into_iter()
-            .map(|d| {
-                let path = PathBuf::from(&d);
-                let plain = path.is_absolute() && path.components().all(|c| !matches!(c, Component::CurDir | Component::ParentDir));
-                if plain { Ok(path) } else { Err(format!("{d}: not an absolute folder")) }
-            })
-            .collect()
-    };
-    let (given_read, given_write) = match (named(read), named(write)) {
-        (Ok(read), Ok(write)) => (read, write),
-        (Err(e), _) | (_, Err(e)) => return refuse(e),
-    };
-    let given_any = [given_read.as_slice(), given_write.as_slice()].concat();
-    let inside = |folder: &Path, given: &[PathBuf]| given.iter().any(|g| Path::new(&shown(folder)).starts_with(g));
-    let reads = roots.read.iter().chain(&roots.write).all(|f| inside(f, &given_any));
-    let writes = roots.write.iter().all(|f| inside(f, &given_write));
-    if reads && writes {
-        return Ok(());
-    }
-    refuse(format!(
-        "the window's folders are {}, those it was given {within}; give it automation roots that hold FigCraft's agent folders (Preferences › AI agents), or the roots FigCraft was started with",
-        roots.to_json()
-    ))
+    let (read, write) = roots.map(Roots::folders).unwrap_or_default();
+    serde_json::json!({
+        "read_folder": read.map(shown),
+        "write_folder": write.map(shown),
+        "confined": roots.is_some(),
+        "roots": roots.map_or(serde_json::Value::Null, Roots::to_json),
+    })
 }
 
 /// `path` as a refusal names it. A relative path also says what it was taken as: it is made absolute
-/// against the working folder, which differs between a headless server and an app it attaches to.
+/// against the working folder.
 /// That is done by name, so it tells nothing about what is on disk.
 fn taken_as(path: &Path) -> String {
     match std::path::absolute(path) {
@@ -592,8 +505,8 @@ fn with_flag<R>(flag: &'static std::thread::LocalKey<std::cell::Cell<bool>>, f: 
     f()
 }
 
-/// Run `f` as a request from outside the person's own hands: the control channel (`--control`,
-/// `--attach`), an agent in the open window, the in-app agent. What only the person may choose
+/// Run `f` as a request from outside the person's own hands: an agent's or a script's.
+/// What only the person may choose
 /// ([`automated`]) is refused inside it, with or without automation roots, also within
 /// [`by_person`].
 pub fn from_automation<R>(f: impl FnOnce() -> R) -> R {
@@ -608,22 +521,11 @@ pub fn by_person<R>(f: impl FnOnce() -> R) -> R {
 }
 
 /// Whether this thread runs a request from automation now ([`from_automation`]) or confined to
-/// automation roots outside the person's own input ([`by_person`]): then nothing may grant agents
-/// more, such as letting them into the window.
+/// automation roots outside the person's own input ([`by_person`]): then nothing may reach
+/// past the folders given, such as asking the person for another one.
 pub fn automated() -> bool {
     AUTOMATED.with(std::cell::Cell::get) || (current().is_some() && !BY_PERSON.with(std::cell::Cell::get))
 }
-
-/// Why this thread's work may not reach the network now, if it may not (#1095): the automation
-/// roots keep an agent to the folders it was given, so while they confine it nothing is published,
-/// hosted, joined or fetched from a server either. The engine reaches the network only through the
-/// live link (`crate::live::Lives`), which asks this first.
-pub fn network_refused() -> Option<String> {
-    current().map(|_| NETWORK_REFUSED.to_string())
-}
-
-/// What a confined command that would reach the network says.
-pub const NETWORK_REFUSED: &str = "automation roots are set: commands don't reach the network (publishing, live sessions, team libraries, plugin directories, link previews and plugin web requests are off)";
 
 /// The path to use for `access` to `path`: resolved when confined, else as given.
 pub fn allow(path: impl AsRef<Path>, access: Access) -> Result<PathBuf> {

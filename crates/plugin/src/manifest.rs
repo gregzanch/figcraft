@@ -20,35 +20,11 @@ const MAX_COMMANDS: usize = 64;
 const MAX_PARAMS: usize = 32;
 const MAX_OPTIONS: usize = 64;
 const MAX_ALLOW: usize = 256;
-/// Most hosts a plugin may ask to reach.
-const MAX_HOSTS: usize = 16;
-/// Largest body a plugin's web request carries.
-pub const MAX_REQUEST_BODY: usize = 1 << 20;
-/// Most headers of its own a plugin's web request carries, and their longest name and value.
-pub const MAX_REQUEST_HEADERS: usize = 16;
-const MAX_HEADER_NAME: usize = 64;
-const MAX_HEADER_VALUE: usize = 1024;
-/// Headers FigCraft sets itself, or that carry credentials or frame or route the request (any
-/// `proxy-*` and `sec-*` too): a plugin can't set them.
-const REFUSED_HEADERS: [&str; 13] = [
-    "host",
-    "cookie",
-    "cookie2",
-    "authorization",
-    "content-length",
-    "connection",
-    "keep-alive",
-    "transfer-encoding",
-    "te",
-    "trailer",
-    "upgrade",
-    "expect",
-    "accept-encoding",
-];
-/// Most team libraries (or their servers) a plugin may ask to enable.
-pub const MAX_TEAM_LIBRARIES: usize = 16;
-/// Longest team library link or server address in a manifest.
-const MAX_TEAM_LINK: usize = 2048;
+/// Most libraries a plugin may ship, and the longest name of a file in its `assets` folder.
+pub const MAX_LIBRARIES: usize = 32;
+const MAX_ASSET_NAME: usize = 64;
+/// Largest icon file a plugin may ship (its manifest's `icon`).
+pub const MAX_ICON_BYTES: usize = 256 * 1024;
 /// Largest panel spec a plugin may show (images included, as base64), and its most controls.
 pub const MAX_PANEL_BYTES: usize = 1024 * 1024;
 /// Largest image in a panel (its file's bytes).
@@ -77,14 +53,14 @@ pub struct Manifest {
     pub version: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
-    /// Who made it, as they typed it (plugin directories show it; nothing checks it).
+    /// Who made it, as they typed it (nothing checks it).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub author: String,
     /// The WebAssembly module, relative to the manifest (`plugin.wasm`).
     pub main: String,
     /// The plugin API version the plugin was written for (1 when not given; panels and settings
     /// need 2, widgets 3, `saveFile`, widget fields and property menus 4, the time 7, `libraries` 8,
-    /// `network` 9, clickable panel images 10, `teamLibraries` 11, web requests that send data 12).
+    /// clickable panel images 10; what 9, 11 and 12 added needs the network, which plugins don't get here).
     #[serde(default = "api_version", deserialize_with = "api_from_number_or_string")]
     pub api: u32,
     #[serde(default)]
@@ -104,6 +80,26 @@ pub struct Manifest {
     /// Its tile's background as `#RRGGBB`, behind the letter or a transparent icon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+}
+
+/// An asset's name: 1–64 letters, digits, `.`, `-` or `_`, not starting with a dot, and not a name
+/// Windows reserves for a device (`con`, `nul.txt`…), so it is a plain file name everywhere.
+fn check_asset_name(name: &str) -> Result<(), String> {
+    let plain = !name.is_empty()
+        && name.len() <= MAX_ASSET_NAME
+        && !name.starts_with('.')
+        && !name.ends_with('.')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
+    let stem = name.split('.').next().unwrap_or_default().to_ascii_lowercase();
+    let device = matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
+        || ((stem.starts_with("com") || stem.starts_with("lpt")) && stem.len() == 4 && stem.as_bytes().get(3).is_some_and(u8::is_ascii_digit));
+    if !plain || device {
+        return Err(format!(
+            "asset `{}` must be a plain file name: 1–{MAX_ASSET_NAME} letters, digits, `.`, `-` or `_`",
+            name.chars().take(40).collect::<String>()
+        ));
+    }
+    Ok(())
 }
 
 /// A manifest without `api` was written for the first one.
@@ -150,130 +146,27 @@ pub struct Permissions {
     /// `commands` leaves it out; needs `write` access). No other library, and no path.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub libraries: Vec<String>,
-    /// API 9: the web hosts the plugin may read from with `http_request` (HTTPS only, through
-    /// FigCraft), and from API 12 send data to. Without it, a plugin reaches no network.
+    /// What the plugin asks of the network (`network`, API 9): kept only to say why it can't be
+    /// installed or run here ([`Permissions::offline_refusal`]). FigCraft gives plugins no network.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub network: Option<Network>,
-    /// API 11: team libraries on a `figcraft-server` the plugin may enable with `library.add`, each
-    /// a share link of the library's file or a server's address alone (any library there). The
-    /// engine reads what they name ([`Manifest::parse`] only checks their form); the user approves
-    /// them when the plugin is imported. Enabling them needs `write` access; checking them for
-    /// updates doesn't.
-    #[serde(default, rename = "teamLibraries", skip_serializing_if = "Vec::is_empty")]
-    pub team_libraries: Vec<String>,
-}
-
-/// `permissions.network`: exact host names and the HTTP methods a plugin may use on them.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Network {
-    /// Exact host names (`catalogue.example.org`): no wildcards, ports, schemes or paths.
-    #[serde(rename = "allowedDomains")]
-    pub allowed_domains: Vec<String>,
-    /// `GET` and `HEAD` (`GET` when none is given); from API 12, with `write` access, `POST`,
-    /// `PUT`, `PATCH` and `DELETE` too.
-    #[serde(default)]
-    pub methods: Vec<String>,
-}
-
-/// Methods that only read.
-const READ_METHODS: [&str; 2] = ["GET", "HEAD"];
-/// Methods that send data (API 12).
-const SEND_METHODS: [&str; 4] = ["POST", "PUT", "PATCH", "DELETE"];
-
-impl Network {
-    /// Whether it may send data (a method other than `GET` and `HEAD`).
-    pub fn sends(&self) -> bool {
-        self.methods.iter().any(|m| !READ_METHODS.contains(&m.as_str()))
-    }
-
-    /// Why a `method` request to `url` with `headers` and `body` isn't one this permission admits,
-    /// if it isn't: one of its methods; HTTPS to one of the hosts exactly, on the default port,
-    /// without user info; a body only with a method that sends data, of [`MAX_REQUEST_BODY`] at
-    /// most; and [`MAX_REQUEST_HEADERS`] headers at most, none that FigCraft sets itself or that
-    /// carry credentials or frame or route the request.
-    pub fn refusal(&self, method: &str, url: &str, headers: &[(String, String)], body: &[u8]) -> Option<String> {
-        if !self.methods.iter().any(|m| m == method) {
-            return Some(format!("`{}` isn't one of the methods asked for ({})", truncate(method), self.methods.join(", ")));
-        }
-        if !body.is_empty() && READ_METHODS.contains(&method) {
-            return Some(format!("a {method} request has no body"));
-        }
-        if body.len() > MAX_REQUEST_BODY {
-            return Some(format!("a request's body is limited to {} MB", MAX_REQUEST_BODY >> 20));
-        }
-        if let Some(why) = header_refusal(headers) {
-            return Some(why);
-        }
-        let Some(rest) = url.get(..8).filter(|s| s.eq_ignore_ascii_case("https://")).map(|_| &url[8..]) else {
-            return Some("only https:// addresses can be requested".into());
-        };
-        if url.len() > 2048 || url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\') {
-            return Some("not a usable address".into());
-        }
-        let host = rest.split(['/', '?', '#']).next().unwrap_or_default().to_ascii_lowercase();
-        if self.allowed_domains.contains(&host) {
-            return None;
-        }
-        // A port, user info or another host: only the exact names shown at install.
-        Some(format!("`{}` isn't one of the hosts asked for ({})", truncate(&host), self.allowed_domains.join(", ")))
-    }
-
-    /// Lower-case the hosts and upper-case the methods (`GET` when none) and check them: methods
-    /// that send data need plugin API 12 and `write` access.
-    fn check(&mut self, api: u32, access: Access) -> Result<(), String> {
-        if self.allowed_domains.is_empty() || self.allowed_domains.len() > MAX_HOSTS {
-            return Err(format!("`permissions.network.allowedDomains` needs 1–{MAX_HOSTS} host names"));
-        }
-        for d in &mut self.allowed_domains {
-            *d = d.trim().to_ascii_lowercase();
-            let label = |l: &str| {
-                !l.is_empty()
-                    && l.len() <= 63
-                    && !l.starts_with('-')
-                    && !l.ends_with('-')
-                    && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            };
-            // A name, not an address: its last label has a letter (so `10.0.0.5` isn't one).
-            let named = d.rsplit('.').next().is_some_and(|tld| tld.bytes().any(|b| b.is_ascii_alphabetic()));
-            if d.len() > 253 || !d.contains('.') || !named || !d.split('.').all(label) {
-                return Err(format!(
-                    "`{}` in `permissions.network.allowedDomains` isn't an exact host name like catalogue.example.org (no wildcards, ports or paths)",
-                    truncate(d)
-                ));
-            }
-        }
-        if self.methods.is_empty() {
-            self.methods.push("GET".into());
-        }
-        for m in &mut self.methods {
-            *m = m.trim().to_ascii_uppercase();
-            if READ_METHODS.contains(&m.as_str()) {
-                continue;
-            }
-            if !SEND_METHODS.contains(&m.as_str()) {
-                return Err(format!("`{}` in `permissions.network.methods` isn't GET, HEAD, POST, PUT, PATCH or DELETE", truncate(m)));
-            }
-            if api < 12 {
-                return Err(format!(
-                    "`{m}` in `permissions.network.methods` needs plugin API 12 (`\"api\": 12`); before it plugins may only read (GET, HEAD)"
-                ));
-            }
-            if access != Access::Write {
-                return Err(format!("`{m}` in `permissions.network.methods` needs `write` access: a read-only plugin may only read (GET, HEAD)"));
-            }
-        }
-        match first_duplicate(self.allowed_domains.iter().chain(&self.methods).map(String::as_str)) {
-            Some(dup) => Err(format!("`{}` is in `permissions.network` twice", truncate(dup))),
-            None => Ok(()),
-        }
-    }
+    pub network: Option<serde_json::Value>,
+    /// The libraries on a server the plugin asks to enable (`teamLibraries`, API 11): kept for the
+    /// same reason.
+    #[serde(default, rename = "teamLibraries", skip_serializing_if = "Option::is_none")]
+    pub team_libraries: Option<serde_json::Value>,
 }
 
 impl Permissions {
-    /// Whether the user approves these permissions before the plugin is installed: it reaches web
-    /// hosts or team library servers.
-    pub fn needs_approval(&self) -> bool {
-        self.network.is_some() || !self.team_libraries.is_empty()
+    /// Why a plugin asking for these permissions can't be installed or run, if it can't: it needs the
+    /// network, which FigCraft doesn't reach.
+    pub fn offline_refusal(&self) -> Option<&'static str> {
+        if self.network.is_some() {
+            return Some("it asks to reach the network (`permissions.network`), and this version of FigCraft works offline");
+        }
+        if self.team_libraries.as_ref().is_some_and(|l| l.as_array().is_none_or(|l| !l.is_empty())) {
+            return Some("it asks for libraries on a server (`permissions.teamLibraries`), and this version of FigCraft works offline");
+        }
+        None
     }
 
     /// Whether the allowlist admits `command`.
@@ -528,11 +421,11 @@ impl Manifest {
         if self.permissions.access != Access::Write {
             return Err("enabling libraries edits the file: `permissions.libraries` needs `\"access\": \"write\"`".into());
         }
-        if libs.len() > crate::bundle::MAX_ASSETS {
-            return Err(format!("more than {} entries in `permissions.libraries`", crate::bundle::MAX_ASSETS));
+        if libs.len() > MAX_LIBRARIES {
+            return Err(format!("more than {} entries in `permissions.libraries`", MAX_LIBRARIES));
         }
         for l in libs {
-            crate::bundle::check_asset_name(l)
+            check_asset_name(l)
                 .ok()
                 .filter(|()| l.to_ascii_lowercase().ends_with(".figcraft"))
                 .ok_or_else(|| format!("`{}` in `permissions.libraries` isn't a .figcraft file name of the plugin's assets", truncate(l)))?;
@@ -543,39 +436,13 @@ impl Manifest {
         }
     }
 
-    /// `permissions.teamLibraries`: API 11, a few links or server addresses (trimmed),
-    /// each printable ASCII without spaces. What they name is the engine's to read.
-    fn check_team_libraries(&mut self) -> Result<(), String> {
-        let api = self.api;
-        let p = &mut self.permissions;
-        if p.team_libraries.is_empty() {
-            return Ok(());
-        }
-        if api < 11 {
-            return Err("team libraries need plugin API 11 (`\"api\": 11`)".into());
-        }
-        if p.team_libraries.len() > MAX_TEAM_LIBRARIES {
-            return Err(format!("more than {MAX_TEAM_LIBRARIES} entries in `permissions.teamLibraries`"));
-        }
-        for l in &mut p.team_libraries {
-            *l = l.trim().to_string();
-            if l.is_empty() || l.len() > MAX_TEAM_LINK || !l.bytes().all(|b| b.is_ascii_graphic()) {
-                return Err(format!("`{}` in `permissions.teamLibraries` isn't a team library's share link or a server address", truncate(l)));
-            }
-        }
-        match first_duplicate(p.team_libraries.iter().map(String::as_str)) {
-            Some(dup) => Err(format!("`{}` is in `permissions.teamLibraries` twice", truncate(dup))),
-            None => Ok(()),
-        }
-    }
-
     /// `icon`: a plain `.svg` or `.png` asset name; `color`: `#RRGGBB`.
     fn check_tile(&mut self) -> Result<(), String> {
         if let Some(icon) = &mut self.icon {
             let name = icon.trim();
             let name = name.strip_prefix("assets/").unwrap_or(name);
             let lower = name.to_ascii_lowercase();
-            if crate::bundle::check_asset_name(name).is_err() || !(lower.ends_with(".svg") || lower.ends_with(".png")) {
+            if check_asset_name(name).is_err() || !(lower.ends_with(".svg") || lower.ends_with(".png")) {
                 return Err(format!("`icon` must be an .svg or .png file name of the plugin's assets (got `{}`)", truncate(icon)));
             }
             *icon = name.to_string();
@@ -638,13 +505,9 @@ impl Manifest {
             return Err("saveFile needs plugin API 4 (`\"api\": 4`)".into());
         }
         self.check_libraries()?;
-        self.check_team_libraries()?;
         self.check_tile()?;
-        if let Some(net) = &mut self.permissions.network {
-            if self.api < 9 {
-                return Err("network access needs plugin API 9 (`\"api\": 9`)".into());
-            }
-            net.check(self.api, self.permissions.access)?;
+        if let Some(why) = self.permissions.offline_refusal() {
+            return Err(why.into());
         }
         if self.commands.is_empty() && !self.widget && self.codegen.is_none() {
             self.commands.push(PluginCommand { id: "run".into(), label: "Run".into(), params: Vec::new() });
@@ -741,31 +604,6 @@ impl Panel {
 }
 
 /// The first name that occurs twice.
-/// Why a plugin's own request `headers` aren't allowed, if they aren't (see [`Network::refusal`]).
-fn header_refusal(headers: &[(String, String)]) -> Option<String> {
-    if headers.len() > MAX_REQUEST_HEADERS {
-        return Some(format!("a request carries {MAX_REQUEST_HEADERS} headers at most"));
-    }
-    // A token (RFC 9110): no separator, space or line break can split it.
-    let token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
-    let mut names = Vec::with_capacity(headers.len());
-    for (name, value) in headers {
-        if name.is_empty() || name.len() > MAX_HEADER_NAME || !name.bytes().all(token) {
-            return Some(format!("`{}` isn't a header name (1–{MAX_HEADER_NAME} letters, digits or `-`)", truncate(name)));
-        }
-        let lower = name.to_ascii_lowercase();
-        if REFUSED_HEADERS.contains(&lower.as_str()) || lower.starts_with("proxy-") || lower.starts_with("sec-") {
-            return Some(format!("a plugin can't set the `{name}` header"));
-        }
-        // Text and tabs only: no line break can start another header.
-        if value.len() > MAX_HEADER_VALUE || value.chars().any(|c| c.is_control() && c != '\t') {
-            return Some(format!("the `{name}` header must be text of {MAX_HEADER_VALUE} bytes at most, on one line"));
-        }
-        names.push(lower);
-    }
-    first_duplicate(names.iter().map(String::as_str)).map(|dup| format!("the `{dup}` header is given twice"))
-}
-
 fn first_duplicate<'a>(names: impl Iterator<Item = &'a str>) -> Option<&'a str> {
     let mut seen = std::collections::BTreeSet::new();
     names.into_iter().find(|n| !seen.insert(*n))

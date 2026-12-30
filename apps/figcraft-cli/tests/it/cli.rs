@@ -4,12 +4,7 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 fn bin() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_figcraft-cli"));
-    // The ArtCraft Launcher's agents switch on this machine must not change what `mcp` does here,
-    // nor agents allowed in this machine's FigCraft settings (set but empty: no settings folder).
-    command.env("CRAFT_FLAGS", "-AI-MCP");
-    command.env("FIGCRAFT_CONFIG_DIR", "");
-    command
+    Command::new(env!("CARGO_BIN_EXE_figcraft-cli"))
 }
 
 fn tmp(name: &str) -> std::path::PathBuf {
@@ -96,14 +91,12 @@ fn bad_arguments_exit_2_without_panicking() {
         &["info", "--nope"],
         &["render", "a", "-o"],
         &["perf", "--shapes", "lots"],
-        &["mcp", "--attach", "notaport"],
-        // An attached app confines itself: roots go to `figcraft --control`.
-        &["mcp", "--attach", "7979", "--automation-read-root", "."],
         &["mcp", "--automation-write-root"],
-        // `--when-closed` is about the open window: a headless or attached session has none.
-        &["mcp", "--when-closed", "sometimes"],
-        &["mcp", "--headless", "--when-closed", "error"],
-        &["mcp", "--attach", "7979", "--when-closed", "launch"],
+        // Flags of versions that could reach a running app or a server.
+        &["mcp", "--attach", "7979"],
+        &["mcp", "--when-closed", "launch"],
+        &["mcp", "--automation-allow-server", "wss://figcraft.example.com/"],
+        &["plugin", "publish", "dist", "--server", "ws://127.0.0.1:9/"],
         &["convert", "a"],
     ] {
         let out = bin().args(args).output().unwrap();
@@ -149,9 +142,9 @@ fn help_after_a_subcommand_prints_the_usage() {
         &["render", "--help"],
         &["run", "--help"],
         &["commands", "--help"],
-        &["plugin", "publish", "--help"],
+        &["connect", "publish", "--help"],
         &["perf", "--help"],
-        &["mcp", "--attach", "notaport", "--help"],
+        &["render", "a", "--scale", "lots", "--help"],
         &["mcp", "--bogus", "--help"],
     ] {
         let out = bin().args(args).stdin(Stdio::null()).output().unwrap();
@@ -309,51 +302,25 @@ fn mcp_over_stdio() {
     let _ = std::fs::remove_dir_all(d);
 }
 
-// Without the suite's AI-MCP flag, agents turned on in FigCraft's Preferences › AI agents let
-// `mcp` serve the open window's route, which finds the window through its connection file, instead
-// of a headless session; either way it needs both roots (rule 18).
+// Settings an earlier version kept (agents let into the open window, and where that window listens)
+// change nothing: `mcp` is a session of its own and still needs both roots (rule 18).
 #[test]
-fn mcp_takes_the_window_route_once_agents_are_allowed_in_the_app() {
-    let d = tmp("mcp-window-route");
-    let _ = std::fs::remove_file(d.join("state.json"));
-    for sub in ["in", "out"] {
-        std::fs::create_dir_all(d.join(sub)).unwrap();
-    }
-    let (read, write) = (d.join("in"), d.join("out"));
-    let serve = |d: &std::path::Path, roots: bool| {
-        let mut command = bin();
-        command.env("FIGCRAFT_CONFIG_DIR", d).args(["mcp", "--when-closed", "error"]);
-        if roots {
-            command.arg("--automation-read-root").arg(&read).arg("--automation-write-root").arg(&write);
-        }
-        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-        // A refused start may exit before reading: the write can then fail with a broken pipe.
-        let written = writeln!(
-            child.stdin.as_mut().unwrap(),
-            r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18"}}}}"#
-        );
-        drop(child.stdin.take());
-        let out = child.wait_with_output().unwrap();
-        if out.status.success() {
-            written.unwrap();
-        }
-        out
-    };
-    let window_route = |out: &std::process::Output| {
-        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-        assert!(out.status.success(), "{stderr}");
-        stderr.contains("open FigCraft window")
-    };
-    assert!(!window_route(&serve(&d, true)), "nothing allowed: a headless session");
-    std::fs::write(d.join("state.json"), r#"{"prefs":{"agents":{"controlPort":7979}}}"#).unwrap();
-    assert!(!window_route(&serve(&d, true)), "a saved Control Port alone is no consent");
-
+fn mcp_never_looks_for_an_open_window() {
+    let d = tmp("mcp-no-window");
     std::fs::write(d.join("state.json"), r#"{"prefs":{"connectAgents":true}}"#).unwrap();
-    assert!(window_route(&serve(&d, true)), "allowed: the window's route");
-    assert_eq!(serve(&d, false).status.code(), Some(2), "allowed or not, mcp needs both roots");
-
-    std::fs::write(d.join("state.json"), r#"{"prefs":{"connectAgents":false,"agents":{"controlPort":7979}}}"#).unwrap();
-    assert!(!window_route(&serve(&d, true)), "turned off again: headless, whatever the port");
+    std::fs::write(d.join("agent-connection.json"), r#"{"port":7979,"address":"127.0.0.1:7979"}"#).unwrap();
+    let serve = |roots: bool| {
+        let mut command = bin();
+        command.env("FIGCRAFT_CONFIG_DIR", &d).env("CRAFT_FLAGS", "+AI-MCP").arg("mcp");
+        if roots {
+            command.arg("--automation-read-root").arg(&d).arg("--automation-write-root").arg(&d);
+        }
+        command.stdin(Stdio::null()).output().unwrap()
+    };
+    let served = serve(true);
+    let stderr = String::from_utf8_lossy(&served.stderr);
+    assert!(served.status.success() && stderr.contains("headless"), "{stderr}");
+    assert_eq!(serve(false).status.code(), Some(2));
     let _ = std::fs::remove_dir_all(d);
 }
 

@@ -4,7 +4,7 @@
 
 use egui::{Event, Key, Modifiers, Shape};
 
-use crate::live_tests::{Harness, text_center, texts};
+use crate::test_view::{Harness, text_center, texts};
 
 /// Preferences open, scrolled until the accent's hex field shows whole.
 fn preferences(h: &mut Harness) -> Vec<Shape> {
@@ -43,7 +43,7 @@ fn the_accent_picker_updates_the_hex_field() {
     h.click(gradient.center());
     let shapes = h.frames(3);
     assert!(!h.app.session.prefs.accent.is_empty());
-    assert!(crate::live_tests::has_text(&shapes, &h.app.session.prefs.accent));
+    assert!(crate::test_view::has_text(&shapes, &h.app.session.prefs.accent));
 }
 
 #[test]
@@ -52,7 +52,7 @@ fn foreground_stays_automatic_until_a_color_is_chosen() {
     h.ctx.enable_accesskit();
     h.app.session.execute("pref.accentColor", &serde_json::json!({"color": "#00C800"})).unwrap();
     h.preferences_showing("Automatic");
-    let button = picker_button(&mut h, "Share and tool color");
+    let button = picker_button(&mut h, "Export and tool color");
     h.click(button);
     picker_gradient(&mut h);
     h.click(button);
@@ -82,29 +82,13 @@ fn text_ink(shapes: &[Shape], label: &str) -> egui::Color32 {
 }
 
 #[test]
-fn the_profile_initials_read_on_the_accent_circle() {
-    let (mut h, _) = Harness::new();
-    h.app.session.prefs.user_name = "Ada Finch".into();
-    for accent in ["", "#EEEEEE", "#123456"] {
-        if !accent.is_empty() {
-            h.app.session.execute("pref.accentColor", &serde_json::json!({"color": accent})).unwrap();
-        }
-        let shapes = h.frames(3);
-        let center = text_center(&shapes, "AF");
-        let fill = crate::theme::accent_color(accent);
-        assert!(shapes.iter().any(|s| matches!(s, Shape::Circle(c) if c.center.distance(center) < 2.0 && c.fill == fill)));
-        assert!(crate::theme::ratio(text_ink(&shapes, "AF"), fill) >= 4.5);
-    }
-}
-
-#[test]
-fn share_and_the_active_tool_keep_readable_ink_as_the_accent_changes() {
+fn export_and_the_active_tool_keep_readable_ink_as_the_accent_changes() {
     let (mut h, _) = Harness::new();
     h.app.session.execute("pref.accentColor", &serde_json::json!({"color": "#123456"})).unwrap();
     h.app.session.execute("pref.toolForeground", &serde_json::json!({"color": "#FEBADA"})).unwrap();
     let shapes = h.frames(3);
     let ink = crate::theme::accent_color("#FEBADA");
-    assert_eq!(text_ink(&shapes, "Share"), ink);
+    assert_eq!(text_ink(&shapes, "Export"), ink);
     let glyph = shapes
         .iter()
         .find_map(|s| match s {
@@ -116,7 +100,7 @@ fn share_and_the_active_tool_keep_readable_ink_as_the_accent_changes() {
         h.app.session.execute("pref.accentColor", &serde_json::json!({"color": accent})).unwrap();
         let shapes = h.frames(3);
         let fill = crate::theme::accent_color(accent);
-        let shown = text_ink(&shapes, "Share");
+        let shown = text_ink(&shapes, "Export");
         assert!(crate::theme::ratio(shown, fill) >= 4.5);
         assert!(shapes.iter().any(|s| matches!(s, Shape::Mesh(m) if m.calc_bounds() == glyph && m.vertices.iter().any(|v| v.color == shown))));
         assert_eq!(h.app.session.prefs.tool_foreground, "#FEBADA");
@@ -125,7 +109,7 @@ fn share_and_the_active_tool_keep_readable_ink_as_the_accent_changes() {
         }
     }
     h.app.session.execute("pref.toolForeground", &serde_json::json!({"color": "auto"})).unwrap();
-    assert_eq!(text_ink(&h.frames(3), "Share"), crate::theme::Tokens::get(&h.ctx).accent_on);
+    assert_eq!(text_ink(&h.frames(3), "Export"), crate::theme::Tokens::get(&h.ctx).accent_on);
 }
 
 /// Type `text` in the hex field (it shows `shown`) and press Enter.

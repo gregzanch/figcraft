@@ -7,7 +7,7 @@ use figcraft_doc::{NodeId, NodeKind};
 use serde_json::{Value, json};
 
 use crate::Session;
-use crate::collab_tests::base;
+use crate::change_tests::base;
 
 fn ok(s: &mut Session, cmd: &str, p: Value) -> Value {
     s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd} {p}: {e}"))

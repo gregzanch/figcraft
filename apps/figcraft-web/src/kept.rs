@@ -1,7 +1,7 @@
 //! What the page keeps across reloads, in the browser's local storage: your name (Preferences ▸
-//! Your name), so a reload or a later visit joins live sessions and comments as you, the keys you
+//! Your name), so a reload or a later visit comments as you, the keys you
 //! chose in the Keyboard shortcuts panel, your board timer music (which loop, how loud, muted), the
-//! board stickers you used last, whether a spotlight takes your view along, whether new masks stay visible, and whether SVG artwork imports as groups.
+//! board stickers you used last, whether new masks stay visible, and whether SVG artwork imports as groups.
 
 use figcraft_engine::timer_music::TimerMusic;
 use figcraft_engine::{Prefs, Session};
@@ -100,33 +100,25 @@ impl KeptStickerRecents {
     }
 }
 
-const FOLLOW_SPOTLIGHT_KEY: &str = "figcraft.followSpotlight";
 const SHOW_NEW_MASKS_KEY: &str = "figcraft.showNewMasks";
 const IMPORT_AS_GROUPS_KEY: &str = "figcraft.importAssetsAsGroups";
 
 /// The last values read or written by this tab. Saving an unrelated preference must
 /// preserve changes made by another tab.
 pub struct KeptBools {
-    follow_spotlight: bool,
     show_new_masks: bool,
     import_assets_as_groups: bool,
 }
 
 impl KeptBools {
     pub fn restore(prefs: &mut Prefs, mut get: impl FnMut(&str) -> Option<String>) -> Self {
-        restore_bool(&mut prefs.follow_spotlight, get(FOLLOW_SPOTLIGHT_KEY));
         restore_bool(&mut prefs.show_new_masks, get(SHOW_NEW_MASKS_KEY));
         restore_bool(&mut prefs.import_assets_as_groups, get(IMPORT_AS_GROUPS_KEY));
-        Self {
-            follow_spotlight: prefs.follow_spotlight,
-            show_new_masks: prefs.show_new_masks,
-            import_assets_as_groups: prefs.import_assets_as_groups,
-        }
+        Self { show_new_masks: prefs.show_new_masks, import_assets_as_groups: prefs.import_assets_as_groups }
     }
 
     pub fn save<E: std::fmt::Debug>(&mut self, prefs: &Prefs, mut set: impl FnMut(&str, &str) -> Result<(), E>) {
         for (key, last, value) in [
-            (FOLLOW_SPOTLIGHT_KEY, &mut self.follow_spotlight, prefs.follow_spotlight),
             (SHOW_NEW_MASKS_KEY, &mut self.show_new_masks, prefs.show_new_masks),
             (IMPORT_AS_GROUPS_KEY, &mut self.import_assets_as_groups, prefs.import_assets_as_groups),
         ] {
@@ -206,8 +198,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        KeptShortcuts, KeptStickerRecents, KeptTimerMusic, restore_bool, restore_name, restore_shortcuts, restore_sticker_recents,
-        restore_timer_music, shortcuts, timer_music,
+        KeptShortcuts, KeptStickerRecents, KeptTimerMusic, restore_name, restore_shortcuts, restore_sticker_recents, restore_timer_music, shortcuts,
+        timer_music,
     };
 
     /// The keymap's own keys are one table for the whole process here: tests that change them take
@@ -284,21 +276,6 @@ mod tests {
             let mut fresh = Session::new();
             restore_sticker_recents(&mut fresh, Some(junk.into()));
             assert!(fresh.prefs.sticker_recents.is_empty(), "{junk}");
-        }
-    }
-
-    /// Not following spotlights, kept by one page, is there on the next; junk leaves the default.
-    #[test]
-    fn not_following_spotlights_survives_a_reload() {
-        let mut before = Session::new();
-        before.execute("pref.followSpotlight", &json!({"on": false})).unwrap();
-        let mut after = Session::new();
-        restore_bool(&mut after.prefs.follow_spotlight, Some(before.prefs.follow_spotlight.to_string()));
-        assert!(!after.prefs.follow_spotlight);
-        for junk in [None, Some(""), Some("off"), Some("0")] {
-            let mut fresh = Session::new();
-            restore_bool(&mut fresh.prefs.follow_spotlight, junk.map(String::from));
-            assert!(fresh.prefs.follow_spotlight, "{junk:?}");
         }
     }
 

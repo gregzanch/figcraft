@@ -121,7 +121,7 @@ fn codegen_menu_selects_a_generator_and_shows_its_trap() {
 #[test]
 fn codegen_preview_bounds_large_output_and_errors() {
     use crate::component_swap_default_tests::{centre, click};
-    use crate::live_tests::{flat, texts};
+    use crate::test_view::{flat, texts};
 
     struct Clipboard(String);
     impl crate::Services for Clipboard {

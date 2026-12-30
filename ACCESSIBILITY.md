@@ -62,7 +62,7 @@ Maintained by the `craft-app-team` maintainers in [`storytold`](https://github.c
 ## This application
 <!-- craft-accessibility:end -->
 
-**FigCraft** (`storytold/figcraft`) is an open-source collaborative interface design and prototyping tool written in pure Rust.
+**FigCraft** (`storytold/figcraft`) is an open-source interface design and prototyping tool written in pure Rust.
 
 - **Published application builds:** macOS, Windows, Linux, FreeBSD, and Web (WebAssembly)
 - **Command-line and automation interface:** `figcraft-cli` provides headless terminal and automation access for scripted workflows without the graphical interface

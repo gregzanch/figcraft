@@ -1168,13 +1168,14 @@ fn a_comment_posted_in_the_overlap_anchors_to_the_presented_frame() {
 
 #[test]
 fn a_draft_that_fails_to_post_keeps_its_text() {
-    let (mut h, _) = crate::live_tests::Harness::new();
-    // A view-only link: the session refuses every edit, a comment too.
-    crate::live_server_tests::joined(&mut h, figcraft_engine::live::Access::View);
+    let (mut h, _) = crate::test_view::Harness::new();
+    h.app.session.execute("file.saveVersion", &json!({"name": "First"})).unwrap();
     h.frames(2);
     start_draft(&mut h.app, 150.0, 150.0);
     h.frame(vec![]);
     h.frame(vec![Event::Text("hello".into())]);
+    // An earlier version shows: the session refuses every edit, a comment too.
+    h.app.session.execute("version.preview", &json!({"index": 0})).unwrap();
     let k = |pressed| Event::Key { key: Key::Enter, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
     h.frame(vec![k(true), k(false)]);
     h.frames(2);

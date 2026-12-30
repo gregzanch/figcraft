@@ -9,7 +9,7 @@ use figcraft_engine::params::id_of;
 use serde_json::{Value, json};
 
 use crate::layers_drag_tests::Ui;
-use crate::live_tests::{flat, has_text, text_center};
+use crate::test_view::{flat, has_text, text_center};
 
 fn idv(v: Value) -> NodeId {
     id_of(&v["id"]).unwrap()

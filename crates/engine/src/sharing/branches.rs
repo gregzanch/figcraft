@@ -1,29 +1,22 @@
 //! Branches of a file: a copy of the document to work on separately (in its own tab), reviewed
 //! against the main file and merged back. A branch remembers the main document as it was when
-//! the branch was made or last updated from main (its base); [`figcraft_collab::merge`] compares
+//! the branch was made or last updated from main (its base); [`figcraft_merge::merge`] compares
 //! both sides with it. Branches are saved in the main file ([`figcraft_format::Branch`]); a
 //! branch tab's edits and its own version history go into its branch ([`sync`]) and are saved with
 //! the main file. Merging adds a version to the main file's history; the branch keeps its own.
 //!
-//! In a live session whose server supports shared branches, branches sync across everyone in the
-//! session (creation, edits, updates from main, merge and archive) so any editor can open, edit,
-//! review and merge a peer's branch. On older servers without shared branches a branch stays with
-//! the person who made it. Merging is one edit of the session document, which syncs to everyone
-//! like any other. Each editor allocates new branch ids in their own client space, far above the
-//! ids the main file makes there ([`WINDOW`]). What a branch made outside the session adds (layers,
-//! styles, variables, comments, in another id space) gets new ids there as it merges
-//! ([`super::branch_ids`]).
+//! Everything here works on files on this computer: a branch travels in the main file, and each
+//! branch makes ids in an id space of its own, so what it adds never takes an id the main file made.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-pub use figcraft_collab::merge::Side;
-use figcraft_collab::merge::{self, Conflict, Key, Plan};
-use figcraft_collab::{Change, Entry, Prop, Target};
-use figcraft_doc::ids::space_of;
 use figcraft_doc::{Document, NodeId};
 use figcraft_format::Branch;
 pub use figcraft_format::BranchState;
+pub use figcraft_merge::merge::Side;
+use figcraft_merge::merge::{self, Conflict, Key, Plan};
+use figcraft_merge::{Change, Entry, Prop, Target};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -37,7 +30,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "branch.create",
             "Create branch",
-            "{name?}  a copy of the file to work on separately, opened in a new tab; it remembers the file as it is now (its base); in a live session it syncs to peers when the server supports shared branches → {id, name, index (its tab)}",
+            "{name?}  a copy of the file to work on separately, opened in a new tab; it remembers the file as it is now (its base) → {id, name, index (its tab)}",
             false,
             create
         ),
@@ -70,7 +63,7 @@ pub fn specs() -> Vec<CommandSpec> {
         spec!(
             "branch.merge",
             "Merge branch",
-            "{id?, resolutions? ({<conflict key>: \"branch\" | \"main\"})}  merge the branch into the main file as one undo step (in a live session one edit everyone gets; refused on a view link), then archive it and show the main file; refused while a conflict has no resolution → {merged, changes, conflicts, index}",
+            "{id?, resolutions? ({<conflict key>: \"branch\" | \"main\"})}  merge the branch into the main file as one undo step, then archive it and show the main file; refused while a conflict has no resolution → {merged, changes, conflicts, index}",
             false,
             |s, p| combine(s, p, Side::Branch)
         ),
@@ -264,52 +257,8 @@ pub fn documents(s: &Session, mi: usize, bi: usize) -> Option<(Arc<Document>, Ar
     Some((b.base.clone(), head, m.document_itself().clone()))
 }
 
-/// Base, head and main of branch `bi` of the file in tab `mi` as merging it now sees them, so
-/// Review and merge shows the same changes and conflicts the merge goes by. In a live session
-/// where you are client `live`, a branch the session doesn't share gets what it adds under new ids
-/// in your space ([`super::branch_ids::added`]); with them, the highest id given. `Ok(None)`: no
-/// such branch. `Err`: your id space has no room left.
-#[allow(clippy::type_complexity)]
-fn for_merge(
-    s: &Session,
-    mi: usize,
-    bi: usize,
-    live: Option<u32>,
-) -> std::result::Result<Option<(Arc<Document>, Arc<Document>, Arc<Document>, Option<NodeId>)>, String> {
-    let Some((base, head, main)) = documents(s, mi, bi) else { return Ok(None) };
-    let Some((uid, id, state)) = s.docs.get(mi).and_then(|m| Some((m.uid, m.branches.get(bi)?.id.clone(), m.branches.get(bi)?.state))) else {
-        return Ok(None);
-    };
-    let Some(client) = live.filter(|_| state == BranchState::Active && !s.live_branch_shared(uid, &id)) else {
-        return Ok(Some((base, head, main, None)));
-    };
-    let in_session = s.live_branch_in_session(uid, &id);
-    Ok(Some(match super::branch_ids::added(&base, &head, &main, client, in_session, live_window(s, uid, client))? {
-        Some(r) => (base, Arc::new(r.doc), main, Some(r.last)),
-        None => (base, head, main, None),
-    }))
-}
-
 fn disabled(cmd: &str, why: impl Into<String>) -> EngineError {
     EngineError::Disabled(cmd.into(), why.into())
-}
-
-/// shortcut: in a live session a branch makes ids in your own client space starting this far
-/// above every id made there on the main file or its other branches, so neither side makes the
-/// other's ids before the merge unless one makes 16 million first; have the server hand out
-/// branch id spaces if that ever matters.
-pub(super) const WINDOW: u64 = 1 << 24;
-
-/// Where a new branch of the file in tab `main` starts making ids in your live session's client
-/// space `client`: [`WINDOW`] above the main file's and every branch's next id there (`None`: the
-/// space is full).
-fn live_window(s: &Session, main: u64, client: u32) -> Option<NodeId> {
-    let m = s.docs.iter().find(|d| d.uid == main)?;
-    let tabs = s.docs.iter().filter(|d| d.branch_of.as_ref().is_some_and(|(t, _)| *t == main)).map(|d| d.doc.next_id());
-    let next = m.branches.iter().map(|b| b.head.next_id()).chain(tabs).chain([m.document_itself().next_id()]);
-    let top = next.filter(|n| space_of(n.0) == client).max()?;
-    let start = top.0.checked_add(WINDOW)?;
-    (space_of(start) == client).then_some(NodeId(start))
 }
 
 fn create(s: &mut Session, p: &Value) -> Result<Value> {
@@ -318,7 +267,6 @@ fn create(s: &mut Session, p: &Value) -> Result<Value> {
     if ds.branch_of.is_some() {
         return Err(disabled(CMD, "this tab is a branch: make branches from the main file"));
     }
-    let live = s.live_client_id(CMD, ds.uid)?;
     if ds.branches.len() >= figcraft_format::MAX_BRANCHES {
         return Err(disabled(CMD, format!("the file has the most branches it can keep ({})", figcraft_format::MAX_BRANCHES)));
     }
@@ -326,32 +274,18 @@ fn create(s: &mut Session, p: &Value) -> Result<Value> {
         string(p, "name").map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Branch {}", ds.branches.len() + 1));
     let name = figcraft_format::clip(&name, figcraft_format::MAX_VERSION_NAME);
     let base = ds.document_itself().clone();
-    let no_space = || disabled(CMD, "no id space left for a new branch");
-    // In a live session: your own client space, far above the main file's ids there. Otherwise its
-    // own id space, above every space the file, its live sessions and its branches used.
-    let (client, start) = match live {
-        Some(c) => (c, Some(live_window(s, ds.uid, c).ok_or_else(no_space)?)),
-        None => {
-            let top = ds.branches.iter().map(|b| b.client).chain([base.highest_id_space(), base.client_id()]).max().unwrap_or(0);
-            (top.checked_add(1).ok_or_else(no_space)?, None)
-        }
-    };
+    // Its own id space, above every space the file and its branches used.
+    let top = ds.branches.iter().map(|b| b.client).chain([base.highest_id_space(), base.client_id()]).max().unwrap_or(0);
+    let client = top.checked_add(1).ok_or_else(|| disabled(CMD, "no id space left for a new branch"))?;
     let mut head = (*base).clone();
     head.name = name.clone();
     head.set_client_id(client);
-    if let Some(start) = start {
-        head.reserve_ids(NodeId(start.0 - 1));
-    }
     let id = crate::cmd::file::unique_id(|id| ds.branches.iter().any(|b| b.id == id));
     let uid = ds.uid;
     let time = crate::cmd::comment::now_secs();
     let branch =
         Branch { id: id.clone(), name: name.clone(), time, client, state: BranchState::Active, base, head: Arc::new(head), versions: Vec::new() };
-    s.ds_mut()?.branches_mut().push(branch.clone());
-    if live.is_some() {
-        s.live_branch_base(uid, &id);
-        s.live_branch_create(uid, &branch);
-    }
+    s.ds_mut()?.branches_mut().push(branch);
     let index = open_tab(s, uid, &id)?;
     if let Some(tab) = s.docs.get_mut(index) {
         crate::cmd::file::add_version(tab, CREATED, "", false);
@@ -365,23 +299,11 @@ pub(crate) fn open_tab(s: &mut Session, main: u64, id: &str) -> Result<usize> {
         s.active = i;
         return Ok(i);
     }
-    let live = s.live_client_id("branch.open", main)?;
-    let shared = s.live_branch_shared(main, id);
     let m = s.docs.iter().find(|d| d.uid == main).ok_or(EngineError::NoDocument)?;
     let b = m.branches.iter().find(|b| b.id == id).ok_or_else(|| bad("branch.open", format!("no branch `{id}`")))?;
     let mut doc = (*b.head).clone();
-    // A branch read from a file has no client id yet. On a shared branch in a live session,
-    // allocate new ids in your own client space so multiple people can edit the same branch.
-    let owner_client = if shared { live.unwrap_or(b.client) } else { b.client };
-    doc.set_client_id(owner_client);
-    // In your live session, a branch that would make ids right where the main file makes them (one
-    // read from a file that made none yet, or a peer's shared branch you opened) moves up.
-    if live == Some(owner_client)
-        && doc.next_id().0.abs_diff(m.doc.next_id().0) < WINDOW
-        && let Some(start) = live_window(s, main, owner_client)
-    {
-        doc.reserve_ids(NodeId(start.0 - 1));
-    }
+    // A branch read from a file has no client id yet.
+    doc.set_client_id(b.client);
     let m = s.docs.iter_mut().find(|d| d.uid == main).ok_or(EngineError::NoDocument)?;
     let b = m.branches.iter_mut().find(|b| b.id == id).ok_or_else(|| bad("branch.open", format!("no branch `{id}`")))?;
     // The branch's own version history: the tab's versions while it is open ([`sync`]).
@@ -421,7 +343,6 @@ fn archive(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(b) = m.branches_mut().get_mut(bi) {
         b.state = BranchState::Archived;
     }
-    s.live_branch_set_state(uid, &id, BranchState::Archived);
     close_tabs(s, uid, Some(&id));
     Ok(json!({"archived": true}))
 }
@@ -455,25 +376,9 @@ fn combine(s: &mut Session, p: &Value, from: Side) -> Result<Value> {
         m.end_preview();
         Vec::new()
     };
-    // Merging edits the session document, which a view link (or a file on its way) can't.
-    if from == Side::Branch
-        && let Some(why) = s.live_read_only(main_uid)
-    {
-        return Err(disabled(cmd, why));
-    }
-    let live = s.live_client_id(cmd, main_uid)?;
     let picks = resolutions(cmd, p)?;
-    // Flush any local edits on a shared branch before merging into main so the server already
-    // holds every node/entry the merge brings in.
-    if from == Side::Branch {
-        s.live_branch_edit(main_uid, &id);
-    }
-    let no_ids = |why: String| disabled(cmd, format!("can't give what the branch adds ids in this live session: {why}"));
-    // The branch as Review and merge shows it ([`for_merge`]), merging or updating from main.
-    let (base, head, main, mut reserve) = for_merge(s, mi, bi, live).map_err(no_ids)?.ok_or(EngineError::NoDocument)?;
-    // A branch of yours the session doesn't share.
-    let own = live.filter(|_| !s.live_branch_shared(main_uid, &id));
-    let unshared = own.filter(|_| from == Side::Branch);
+    // The same documents Review and merge shows.
+    let (base, head, main) = documents(s, mi, bi).ok_or(EngineError::NoDocument)?;
     let plan = merge::plan(&base, &head, &main).map_err(|e| EngineError::Other(e.to_string()))?;
     let pick = |k: &Key| picks.get(&k.to_string()).copied();
     let open: Vec<String> = plan.unresolved(&pick).iter().map(|c| c.key.to_string()).collect();
@@ -482,52 +387,8 @@ fn combine(s: &mut Session, p: &Value, from: Side) -> Result<Value> {
     }
     let into = if from == Side::Branch { &main } else { &head };
     let (mut doc, touched) = plan.merge(into, from, &pick).map_err(|e| EngineError::Other(format!("can't merge: {e}")))?;
-    // Layers of the branch's base that main deleted since and the branch brings back: under new ids
-    // too, unless the base was taken in this session (the server saw them deleted and takes them
-    // back under their own).
-    if let Some(client) = unshared.filter(|_| !s.live_branch_in_session(main_uid, &id)) {
-        let start = reserve.map_or_else(|| live_window(s, main_uid, client), |l: NodeId| l.0.checked_add(1).map(NodeId));
-        if let Some(r) = super::branch_ids::restored(&main, &doc, client, start).map_err(no_ids)? {
-            doc = r.doc;
-            let fresh: Vec<NodeId> = doc.ids().filter(|n| !main.contains(*n)).collect();
-            doc.mark_dirty(fresh);
-            reserve = Some(r.last);
-        }
-    }
-    // The main file goes on making ids above what the merge brought in.
-    if let Some(last) = reserve {
-        doc.reserve_ids(last);
-    }
     doc.mark_dirty(touched);
     normalize(&mut doc, into);
-    // Updated from main in the session, a branch of yours takes its base from the session: from
-    // now on it makes its ids in your own space above the window, as a branch made here does, so
-    // nothing it makes (or made outside the session, renamed above) can take an id main used.
-    let adopted = own.filter(|_| from == Side::Main);
-    let mut versions = None;
-    if let Some(client) = adopted {
-        let window = live_window(s, main_uid, client);
-        doc.set_client_id(client);
-        if doc.next_id().0 < main.next_id().0.saturating_add(WINDOW)
-            && let Some(start) = window
-        {
-            doc.reserve_ids(NodeId(start.0 - 1));
-        }
-        // Coming from outside the session, its saved versions follow, their designs as saved: what
-        // they add under the ids the head gave it ([`super::branch_ids::versions`]).
-        if !s.live_branch_in_session(main_uid, &id) {
-            let saved = match tab_of(s, main_uid, &id).and_then(|t| s.docs.get(t)) {
-                Some(t) => &t.versions,
-                None => s.docs.get(mi).and_then(|m| m.branches.get(bi)).map(|b| &b.versions).ok_or(EngineError::NoDocument)?,
-            };
-            let (_, made, _) = documents(s, mi, bi).ok_or(EngineError::NoDocument)?;
-            let (renamed, last) = super::branch_ids::versions(&base, &made, &main, client, window, doc.next_id(), saved).map_err(no_ids)?;
-            if let Some(last) = last {
-                doc.reserve_ids(last);
-            }
-            versions = Some(renamed);
-        }
-    }
     let doc = Arc::new(doc);
     let mut out = json!({"changes": plan.changes(from).len(), "conflicts": plan.conflicts.len()});
     if from == Side::Branch {
@@ -546,30 +407,14 @@ fn combine(s: &mut Session, p: &Value, from: Side) -> Result<Value> {
         if let Some(b) = m.branches_mut().get_mut(bi) {
             b.state = BranchState::Merged;
         }
-        let before_batch = s.live_last_batch(main_uid);
         s.record(main_uid, Some("Merge branch"), main, selection, page);
-        s.live_branch_merge(main_uid, &id, before_batch);
         close_tabs(s, main_uid, Some(&id));
-        // The branch keeps what it added under the ids it merged with, and the highest id the
-        // merge gave: later branches and merges in your space start above it ([`live_window`]),
-        // even once the merge is undone.
-        if let (Some(client), Some(last)) = (unshared, reserve)
-            && let Some(b) = s.docs.get_mut(mi).and_then(|m| m.branches_mut().get_mut(bi))
-        {
-            let mut kept = (*head).clone();
-            kept.set_client_id(client);
-            kept.reserve_ids(last);
-            b.head = Arc::new(kept);
-        }
         s.active = s.docs.iter().position(|d| d.uid == main_uid).unwrap_or(s.active);
         out["merged"] = json!(true);
         out["index"] = json!(s.active);
     } else {
         if let Some(t) = tab_of(s, main_uid, &id).and_then(|t| s.docs.get_mut(t)) {
             show(t, doc.clone());
-            if let Some(v) = &versions {
-                t.versions = v.clone();
-            }
             // Undo can't step back past the new base: that would undo main's changes on the branch.
             t.history.undo.clear();
             t.history.redo.clear();
@@ -577,17 +422,6 @@ fn combine(s: &mut Session, p: &Value, from: Side) -> Result<Value> {
         if let Some(b) = s.docs.get_mut(mi).and_then(|m| m.branches_mut().get_mut(bi)) {
             b.base = main.clone();
             b.head = doc.clone();
-            // Reopened, its tab makes ids in your space too.
-            if let Some(client) = adopted {
-                b.client = client;
-            }
-            if let Some(v) = versions {
-                b.versions = v;
-            }
-        }
-        if live.is_some() {
-            s.live_branch_base(main_uid, &id);
-            s.live_branch_update_from_main(main_uid, &id, &main, &doc);
         }
         note(s, mi, bi, UPDATED);
         out["updated"] = json!(true);
@@ -639,18 +473,10 @@ pub fn review_at(s: &Session, mi: usize, bi: usize) -> Result<Review> {
     review_with_documents(s, mi, bi).map(|(r, _, _)| r)
 }
 
-/// [`review_at`], with the branch and main file it was worked out from, for showing them: the
-/// layer ids it names are theirs (a branch made outside a live session shows what it adds under
-/// the ids merging gives it).
+/// [`review_at`], with the branch and main file it was worked out from, for showing them.
 pub fn review_with_documents(s: &Session, mi: usize, bi: usize) -> Result<(Review, Arc<Document>, Arc<Document>)> {
     let b = s.docs.get(mi).and_then(|m| m.branches.get(bi)).ok_or(EngineError::NoDocument)?;
-    // What merging would go by; when your id space is full the merge says so, and the review shows
-    // the branch as it is.
-    let live = s.docs.get(mi).and_then(|m| s.live_client_id("branch.review", m.uid).ok().flatten());
-    let (base, head, main) = match for_merge(s, mi, bi, live) {
-        Ok(Some((base, head, main, _))) => (base, head, main),
-        _ => documents(s, mi, bi).ok_or(EngineError::NoDocument)?,
-    };
+    let (base, head, main) = documents(s, mi, bi).ok_or(EngineError::NoDocument)?;
     let plan = merge::plan(&base, &head, &main).map_err(|e| EngineError::Other(e.to_string()))?;
     let review = Review {
         id: b.id.clone(),

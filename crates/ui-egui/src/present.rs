@@ -413,15 +413,14 @@ pub struct Presenter {
     clock: f64,
     /// The layer the Inspect panel shows (the last one under the pointer).
     inspected: Option<NodeId>,
-    /// The links the last frame's actions opened, whether the viewer's own click, press, drag or
-    /// key fired each, and whether it opens in a new tab; the frame-end queues them behind the
-    /// notice, but for one the viewer fired while choosing to skip the notice (#1096).
-    urls: Vec<(String, bool, bool)>,
-    /// A link waiting for the viewer to open it ([`link_notice`]), whether "Don't show this
+    /// The links the last frame's actions fired, and whether the viewer's own click, press, drag or
+    /// key fired each; the frame-end queues them behind the notice, but for one the viewer fired
+    /// while choosing to skip the notice (#1096).
+    urls: Vec<(String, bool)>,
+    /// A link waiting for the viewer to copy it ([`link_notice`]), and whether "Don't show this
     /// again" is ticked (`None` when the notice doesn't offer it: the viewer didn't fire the link,
-    /// so skipping the notice wouldn't cover it, or they skip it already), and whether it opens in
-    /// a new tab.
-    link_notice: Option<(String, Option<bool>, bool)>,
+    /// so skipping the notice wouldn't cover it, or they skip it already).
+    link_notice: Option<(String, Option<bool>)>,
     /// The editor's document as last copied (the player copies it again when it changes).
     source: Option<Arc<Document>>,
     /// Scrolling by dragging: what it scrolls and its offset when the drag began.
@@ -445,8 +444,6 @@ pub struct Presenter {
     sections: HashMap<NodeId, NodeId>,
     /// The frame shown last, where it was placed and what it could draw into (comment pins go there).
     shown: Option<(NodeId, Place, Rect)>,
-    /// Last frame painted visibly, including an incoming screen partway through a transition.
-    visible_frame: Option<NodeId>,
     /// Controller buttons pressed (true) and let go of (false) since the last frame, in order (as
     /// key trigger names), for the next frame.
     pub pads: Vec<(String, bool)>,
@@ -593,7 +590,6 @@ impl Presenter {
             wheel: None,
             sections: HashMap::new(),
             shown: None,
-            visible_frame: None,
             pads: Vec::new(),
             key_queue: Vec::new(),
             held: Vec::new(),

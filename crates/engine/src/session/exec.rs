@@ -162,9 +162,6 @@ fn copies_overflow_from(d: &Document, top: NodeId, start: figcraft_geom::Affine)
     false
 }
 
-/// Why a repeat edit is refused in a live session whose server is older than repeats.
-const LIVE_NO_REPEATS: &str = "this file's server is older than repeats and couldn't keep them: update the server to repeat groups in this file";
-
 /// Commands that put back a document the file had (or run steps checked on their own), which the
 /// repeat checks don't refuse: a refusal would roll the document back, but not the history or
 /// version state they moved.
@@ -220,16 +217,10 @@ impl Session {
 
     /// [`Session::execute`] for an AI agent named `agent` (the client's name; empty when it gave
     /// none), or for the user (`None`): the comments it makes are signed with the agent's name and
-    /// marked as an agent's, and the app shows where it works ([`Session::agent_presence_at`]).
+    /// marked as an agent's.
     pub fn execute_as(&mut self, agent: Option<&str>, id: &str, params: &Value) -> Result<Value> {
-        // A view moved, or an agent gone, since the last command ends following it.
-        self.agent_follow_check(web_time::Instant::now());
         let was = std::mem::replace(&mut self.agent, agent.map(cmd::comment::agent_author));
-        let before = agent.and_then(|_| self.agent_before());
         let r = self.execute(id, params);
-        if agent.is_some() {
-            self.note_agent(before);
-        }
         self.agent = was;
         r
     }
@@ -290,7 +281,7 @@ impl Session {
         if id == "plugin.event" && params["changes"] == true && self.ds().is_ok_and(crate::plugins::defer_panel_events) {
             return Ok(Value::Null);
         }
-        // A disk refresh manages its own saved baselines and skips busy/live documents. Running
+        // A disk refresh manages its own saved baselines and skips busy documents. Running
         // edit bookkeeping here would end previews, normalise replacements and mark them dirty.
         if id == "file.refresh" {
             return guard::run(id, || (spec.run)(self, params));
@@ -309,10 +300,6 @@ impl Session {
 
     fn execute_edit(&mut self, spec: &CommandSpec, id: &str, params: &Value) -> Result<Value> {
         board::refuse_on_board(self, id)?;
-        // Revert replaces the document's uid: refuse before ending previews or syncing branches.
-        if id == "file.revert" && self.live().doc_uid.is_some() {
-            return Err(EngineError::Disabled(id.into(), "leave the live session before reverting to the saved file".into()));
-        }
         branches::sync(self);
         self.apply_view_prefs();
         if textpreview::COMMANDS.contains(&id) {
@@ -350,7 +337,6 @@ impl Session {
             })
             .and_then(|v| self.check_instance_structure(id, &before).map(|()| v))
             .and_then(|v| self.check_preview(id, &before).map(|()| v))
-            .and_then(|v| self.check_live_access(id, &before).map(|()| v))
             .and_then(|v| self.check_finite_geometry(id, &before).map(|()| v))
             // Normalising is part of the command: a panic in it rolls the edit back too (#1085).
             .and_then(|mut v| {
@@ -431,7 +417,6 @@ impl Session {
         let before = Some((before, ds.selection.clone(), ds.page, ds.uid));
         self.check_instance_structure(id, &before)
             .and_then(|()| self.check_preview(id, &before))
-            .and_then(|()| self.check_live_access(id, &before))
             .and_then(|()| self.check_finite_geometry(id, &before))
     }
 
@@ -477,34 +462,12 @@ impl Session {
         if Arc::ptr_eq(&ds.doc, bdoc) || REINSTATES.contains(&effective) {
             return Ok(());
         }
-        // A server older than repeats couldn't decode one, so the edit would never reach the
-        // others (or the server's copy of the file): refuse it rather than show what isn't shared.
-        // A branch tab syncs through its main document's session.
-        let session_uid = ds.branch_of.as_ref().map_or(*uid, |(main, _)| *main);
-        if self.live_drops_repeats(session_uid) && ds.doc.nodes().any(|n| n.repeat.is_some() && bdoc.get(n.id).map_or(true, |b| b.repeat != n.repeat))
-        {
-            return Err(EngineError::Disabled(id.to_string(), LIVE_NO_REPEATS.into()));
-        }
         if effective == "object.applyRepeat" {
             cmd::structure::repeat::check_cells(id, bdoc, &ds.doc)?;
         }
         match repeat_refusal(&ds.doc, bdoc) {
             Some(why) => Err(bad(id, why)),
             None => Ok(()),
-        }
-    }
-
-    /// A live session's document you may only view (or that is on its way to a server) is
-    /// read-only: refuse an edit (it is rolled back). With a comment link, one that changes only
-    /// comment threads goes through.
-    fn check_live_access(&self, id: &str, before: &Option<(Arc<Document>, Vec<NodeId>, NodeId, u64)>) -> Result<()> {
-        let Some((bdoc, _, _, uid)) = before else { return Ok(()) };
-        let Some(ds) = self.docs.iter().find(|d| d.uid == *uid) else { return Ok(()) };
-        match self.live_read_only(*uid) {
-            Some(why) if !Arc::ptr_eq(&ds.doc, bdoc) && !self.live_comment_edit(*uid, &ds.doc) => {
-                Err(EngineError::Disabled(id.to_string(), why.into()))
-            }
-            _ => Ok(()),
         }
     }
 
@@ -533,7 +496,7 @@ impl Session {
 
     /// With "Edit matching layers in all variants" on in the file the command edited, carry its
     /// edits inside variants to the set's other variants ([`components::mirror_variant_edits`]), in
-    /// the same undo step. Undoable edits only: file, version, branch, live-session and library
+    /// the same undo step. Undoable edits only: file, version, branch and library
     /// commands put back or bring in documents rather than edit layers; applying a library's style
     /// or variable to layers is an edit of them.
     fn mirror_variant_edits(
@@ -543,7 +506,7 @@ impl Session {
         result: &Value,
         before: &Option<(Arc<Document>, Vec<NodeId>, NodeId, u64)>,
     ) -> Result<()> {
-        const NOT_EDITS: &[&str] = &["file.", "version.", "branch.", "collab.", "library."];
+        const NOT_EDITS: &[&str] = &["file.", "version.", "branch.", "library."];
         const LIBRARY_EDITS: &[&str] = &["library.applyStyle", "library.bindVariable"];
         let Some((bdoc, _, _, uid)) = before else { return Ok(()) };
         // "Repeat" runs the repeated command with its parameters.
@@ -718,16 +681,8 @@ impl Session {
     }
 
     /// Record an edit of document `uid` (it was `before`, shown with `selection` on `page`) as one
-    /// undo step called `label` (`None`: not undoable). On a live session's document the edit is
-    /// synced and the step is the user's own ([`live`]); otherwise it is a snapshot of `before`.
+    /// undo step called `label` (`None`: not undoable), a snapshot of `before`.
     pub(crate) fn record(&mut self, uid: u64, label: Option<&str>, before: Arc<Document>, selection: Vec<NodeId>, page: NodeId) {
-        if self.live_doc(uid) {
-            self.live_edit(uid, label);
-            if label.is_some() {
-                self.live_note_step_page(uid, page);
-            }
-            return;
-        }
         let grouped = self.group_depth > 0;
         if let (Some(label), Some(ds)) = (label, self.docs.iter_mut().find(|d| d.uid == uid)) {
             // A group becomes one step at its end: its edits add to the step it already pushed,

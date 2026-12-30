@@ -47,10 +47,11 @@ fn component_place_imports_range_text_style() {
     let library = source.doc().unwrap().published.as_ref().unwrap().clone();
     assert!(library.doc.style(&range).is_some());
     let mut target = Session::new();
-    let path = "figcraft://library.test/range-styles";
-    target.libraries.insert(path, Ok(library));
+    let path = std::env::temp_dir().join(format!("figcraft-range-styles-{}.figcraft", std::process::id())).to_string_lossy().into_owned();
+    run(&mut source, "file.save", json!({"path": path}));
     run(&mut target, "library.add", json!({"path":path}));
     let instance = node(run(&mut target, "library.place", json!({"library":publication["id"], "component":component})));
+    let _ = std::fs::remove_file(&path);
     let doc = target.doc().unwrap();
     let children = &doc.node(instance).unwrap().children;
     let ranged = doc.node(children[0]).unwrap().kind.text().unwrap();

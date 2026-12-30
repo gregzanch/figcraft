@@ -18,8 +18,6 @@ mod palette;
 mod select_layer;
 mod tree;
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use clipboard::decode_pasted_image;
 pub use clipboard::paste;
 pub(crate) use clipboard::paste_event;
 #[cfg(test)]
@@ -61,7 +59,7 @@ pub const UI_COMMANDS: &[&str] = &[
 
 /// Engine commands that need parameters whose values [`invoke`] asks for in a dialog, so the
 /// Actions palette offers them though no menu lists them.
-pub const ASKED_IN_UI: &[&str] = &["motion.fromStates", "vector.generate", "board.saveTemplate"];
+pub const ASKED_IN_UI: &[&str] = &["motion.fromStates", "board.saveTemplate"];
 
 /// Dev Mode (the Inspect tab) refuses command `id` from the menus, shortcuts, clipboard, the
 /// Pages list, the layers panel, files dropped on the canvas and the Assets panel: it edits the
@@ -133,7 +131,6 @@ pub fn invoke(app: &mut FigApp, id: &str) {
         "board.nextSticky" | "board.mindMapAdd" | "board.mindMap" | "board.codeBlock" => {
             app.run(id, json!({"edit": true}));
         }
-        "help.checkForUpdates" | "app.checkForUpdates" => crate::updates_ui::check(app),
         "plugin.import" => crate::plugins_ui::import_dialog(app),
         "file.import" => app.import_dialog(false),
         "file.placeImage" => app.import_dialog(true),
@@ -258,9 +255,6 @@ pub fn invoke(app: &mut FigApp, id: &str) {
         "object.moveToPage" => app.ui.menu_input = Some(crate::dialogs::MenuInput::MoveToPage),
         "board.saveTemplate" => app.ui.menu_input = Some(crate::dialogs::MenuInput::SaveTemplate { name: String::new(), confirm: false }),
         "motion.fromStates" => app.ui.menu_input = Some(crate::dialogs::MenuInput::MotionFromStates),
-        // The description is typed in the Agent tab's composer.
-        #[cfg(not(target_arch = "wasm32"))]
-        "vector.generate" => crate::chat::describe_vector(app),
         "object.batchRename" => {
             let ids = app.session.selection();
             if !ids.is_empty() {
@@ -273,10 +267,6 @@ pub fn invoke(app: &mut FigApp, id: &str) {
             app.ui.open_left_panel();
             app.ui.pages_open = true;
         }
-        // From a menu the link is pasted into the Join dialog (`collab.join {link}` joins directly).
-        "collab.join" => crate::live::open_join(app, ""),
-        // So is the server address for publishing (it carries the server key).
-        "collab.publish" => crate::live::open_publish(app),
         "edit.copyProperties" => {
             if app.run(id, json!({})).is_some() {
                 app.toast(tr("Properties copied"));
@@ -565,9 +555,9 @@ pub(crate) fn hosted_refuses(app: &FigApp, id: &str) -> bool {
 }
 
 /// Commands this platform can't run, left out of its menus: the browser can neither start another
-/// app nor see the file it saves, has no video encoder, and has no Agent tab to draw a vector with.
+/// app nor see the file it saves, and has no video encoder.
 fn platform_hides(id: &str) -> bool {
-    cfg!(target_arch = "wasm32") && matches!(id, "image.editInPhotoCraft" | "motion.export" | "vector.generate")
+    cfg!(target_arch = "wasm32") && matches!(id, "image.editInPhotoCraft" | "motion.export")
 }
 
 /// Whether this build runs plugins. The browser version has no plugin runtime (#2720): its main
@@ -809,11 +799,6 @@ pub fn popups(app: &mut FigApp, ctx: &egui::Context) {
                     close = true;
                 }
                 let has_sel = !ids.is_empty();
-                // The agent, first for a selection: ask about it, or one of the quick requests.
-                #[cfg(not(target_arch = "wasm32"))]
-                if has_sel && crate::chat::context_menu(app, ui, &t, &ids) {
-                    close = true;
-                }
                 // Sections in the selection add a contents toggle naming what it will do.
                 let section_toggle = app.session.doc().ok().and_then(|doc| {
                     let secs: Vec<bool> = ids

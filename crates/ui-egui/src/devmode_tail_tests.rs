@@ -300,9 +300,9 @@ fn dev_mode_pages_list_opens_pages_but_edits_none() {
     s.execute("page.select", &json!({"id": home})).unwrap();
     let mut u = crate::layers_drag_tests::Ui::new(s);
     u.app.ui.right_tab = crate::RightTab::Inspect;
-    let shapes = |u: &mut crate::layers_drag_tests::Ui| crate::live_tests::flat(&u.frame_output(vec![]).shapes);
+    let shapes = |u: &mut crate::layers_drag_tests::Ui| crate::test_view::flat(&u.frame_output(vec![]).shapes);
     let s = shapes(&mut u);
-    let (rh, rs) = (crate::live_tests::text_center(&s, "Home"), crate::live_tests::text_center(&s, "Specs"));
+    let (rh, rs) = (crate::test_view::text_center(&s, "Home"), crate::test_view::text_center(&s, "Specs"));
     // The add button, found by its name in the AccessKit tree.
     u.ctx.enable_accesskit();
     let nodes = u.frame_output(vec![]).platform_output.accesskit_update.unwrap().nodes;
@@ -350,7 +350,7 @@ fn dev_mode_pages_list_opens_pages_but_edits_none() {
         ]);
         u.frame(vec![Event::PointerButton { pos: rs, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() }]);
         let s = shapes(&mut u);
-        click(&mut u, crate::live_tests::text_center(&s, item));
+        click(&mut u, crate::test_view::text_center(&s, item));
         assert_eq!(pages(&u), [home, specs], "{item} changes no page");
         assert!(said_why(&mut u), "{item} says why");
         rest(&mut u);
@@ -412,7 +412,7 @@ fn drop_on_canvas(u: &mut crate::layers_drag_tests::Ui, names: &[&str], bytes: &
     let out = u.frame_raw(egui::RawInput { events: vec![egui::Event::PointerMoved(at)], hovered_files: hovered, ..Default::default() });
     let files = names.iter().map(|n| std::sync::Arc::new(DroppedBytes(path(n), bytes.to_vec())) as egui::DroppedFileHandle).collect();
     u.frame_raw(egui::RawInput { events: vec![egui::Event::PointerMoved(at)], dropped_files: files, ..Default::default() });
-    crate::live_tests::flat(&out.shapes)
+    crate::test_view::flat(&out.shapes)
 }
 
 #[test]
@@ -424,7 +424,7 @@ fn dev_mode_imports_no_dropped_file_into_the_design_and_says_why() {
     u.app.ui.right_tab = crate::RightTab::Inspect;
     u.frame(vec![]);
     let s = drop_on_canvas(&mut u, &["Logo.svg", "Mark.svg"], svg);
-    assert!(crate::live_tests::has_text(&s, refusal), "dragging images over the canvas says why they won't import");
+    assert!(crate::test_view::has_text(&s, refusal), "dragging images over the canvas says why they won't import");
     assert!(u.app.ui.pending_opens.is_empty(), "nothing waits to import");
     assert!(u.app.ui.toast.as_ref().is_some_and(|(m, _)| m == refusal));
     for _ in 0..3 {
@@ -433,14 +433,14 @@ fn dev_mode_imports_no_dropped_file_into_the_design_and_says_why() {
     assert_eq!(layers(&u), 0, "the design is unchanged");
     // A dropped document still opens as a file of its own.
     let s = drop_on_canvas(&mut u, &["Other.figcraft"], b"");
-    assert!(crate::live_tests::has_text(&s, "Drop to open"));
+    assert!(crate::test_view::has_text(&s, "Drop to open"));
     assert_eq!(u.app.ui.pending_opens.iter().map(|p| p.command).collect::<Vec<_>>(), ["file.open"]);
     u.app.ui.pending_opens.clear();
     // In the design the same drop imports.
     u.app.ui.right_tab = crate::RightTab::Design;
     u.frame(vec![]);
     let s = drop_on_canvas(&mut u, &["Logo.svg"], svg);
-    assert!(crate::live_tests::has_text(&s, "Drop to import"));
+    assert!(crate::test_view::has_text(&s, "Drop to import"));
     assert_eq!(u.app.ui.pending_opens.iter().map(|p| p.command).collect::<Vec<_>>(), ["file.import"]);
     for _ in 0..3 {
         u.frame(vec![]);
@@ -464,16 +464,16 @@ fn dev_mode_assets_panel_places_and_applies_nothing() {
     };
     let styled = |u: &crate::layers_drag_tests::Ui| u.app.session.doc().unwrap().node(r).is_some_and(|n| n.styles.fill.is_some());
     let click = |u: &mut crate::layers_drag_tests::Ui, text: &str| {
-        let s = crate::live_tests::flat(&u.frame_output(vec![]).shapes);
-        let at = crate::live_tests::text_center(&s, text);
+        let s = crate::test_view::flat(&u.frame_output(vec![]).shapes);
+        let at = crate::test_view::text_center(&s, text);
         u.button(at, true);
         u.button(at, false);
         u.frame(vec![]);
     };
     click(&mut u, "Card");
     click(&mut u, "Brand");
-    let s = crate::live_tests::flat(&u.frame_output(vec![]).shapes);
-    let (tile, canvas) = (crate::live_tests::text_center(&s, "Card"), u.app.canvas.rect.center());
+    let s = crate::test_view::flat(&u.frame_output(vec![]).shapes);
+    let (tile, canvas) = (crate::test_view::text_center(&s, "Card"), u.app.canvas.rect.center());
     u.drag_to(tile, canvas);
     u.button(canvas, false);
     u.frame(vec![]);
@@ -526,8 +526,8 @@ fn dev_mode_assets_panel_accepts_no_library_updates() {
     u.app.ui.left_tab = crate::LeftTab::Assets;
     let updates = |u: &mut crate::layers_drag_tests::Ui| u.app.session.execute("library.updates", &json!({})).unwrap()["count"].as_u64();
     let press = |u: &mut crate::layers_drag_tests::Ui, label: &str| {
-        let shapes = crate::live_tests::flat(&u.frame_output(vec![]).shapes);
-        let at = crate::live_tests::text_center(&shapes, label);
+        let shapes = crate::test_view::flat(&u.frame_output(vec![]).shapes);
+        let at = crate::test_view::text_center(&shapes, label);
         u.button(at, true);
         u.button(at, false);
         u.frame(vec![]);
@@ -541,8 +541,8 @@ fn dev_mode_assets_panel_accepts_no_library_updates() {
     u.app.ui.palette = Some("Accept library updates".into());
     u.frame(vec![]);
     u.frame(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
-    let shapes = crate::live_tests::flat(&u.frame_output(vec![]).shapes);
-    let rows = crate::live_tests::texts(&shapes);
+    let shapes = crate::test_view::flat(&u.frame_output(vec![]).shapes);
+    let rows = crate::test_view::texts(&shapes);
     for (name, note) in releases {
         let heading = format!("Kit ({name}/Kit.figcraft) v2");
         let i = rows.iter().position(|(t, _, _)| *t == heading).expect("library and version");
@@ -557,8 +557,8 @@ fn dev_mode_assets_panel_accepts_no_library_updates() {
     u.app.ui.right_tab = crate::RightTab::Design;
     // Make the review shorter than the two notes and scroll down to confirm.
     u.screen.y = 350.0;
-    let shapes = crate::live_tests::flat(&u.frame_output(vec![]).shapes);
-    let first = crate::live_tests::text_center(&shapes, "Kit (Brand/Kit.figcraft) v2");
+    let shapes = crate::test_view::flat(&u.frame_output(vec![]).shapes);
+    let first = crate::test_view::text_center(&shapes, "Kit (Brand/Kit.figcraft) v2");
     let scroll_to_update = |u: &mut crate::layers_drag_tests::Ui| {
         for _ in 0..20 {
             u.frame(vec![
@@ -575,8 +575,8 @@ fn dev_mode_assets_panel_accepts_no_library_updates() {
         u.frame(vec![]);
     };
     scroll_to_update(&mut u);
-    let shapes = crate::live_tests::flat(&u.frame_output(vec![]).shapes);
-    assert!(!crate::live_tests::has_text(&shapes, "Kit (Brand/Kit.figcraft) v2"));
+    let shapes = crate::test_view::flat(&u.frame_output(vec![]).shapes);
+    assert!(!crate::test_view::has_text(&shapes, "Kit (Brand/Kit.figcraft) v2"));
     let mut publisher = brand.unwrap();
     publisher.undo().unwrap();
     publisher.execute("style.update", &json!({"style": "Brand", "value": "#FF0000"})).unwrap();
@@ -585,8 +585,8 @@ fn dev_mode_assets_panel_accepts_no_library_updates() {
     publisher.execute("file.save", &json!({})).unwrap();
     press(&mut u, "Update");
     assert!(u.app.session.doc().unwrap().libraries.enabled.iter().all(|link| link.version == 1), "a stale review accepts neither release");
-    let shapes = crate::live_tests::flat(&u.frame_output(vec![]).shapes);
-    let rows = crate::live_tests::texts(&shapes);
+    let shapes = crate::test_view::flat(&u.frame_output(vec![]).shapes);
+    let rows = crate::test_view::texts(&shapes);
     let i = rows.iter().position(|(t, _, _)| *t == "Kit (Brand/Kit.figcraft) v2").expect("review refreshes after a stale confirmation");
     assert_eq!(rows[i + 1].0, new_note.trim_end());
     assert!(rows[i + 1].1.y >= first.y && rows[i + 1].1.y < u.screen.y);
@@ -599,9 +599,9 @@ fn dev_mode_assets_panel_accepts_no_library_updates() {
     publisher.execute("file.save", &json!({})).unwrap();
     assert_eq!(updates(&mut u), Some(1));
     press(&mut u, "Review");
-    let shapes = crate::live_tests::flat(&u.frame_output(vec![]).shapes);
-    assert!(crate::live_tests::has_text(&shapes, "Kit (Brand/Kit.figcraft) v3"));
-    assert!(!crate::live_tests::has_text(&shapes, "Kit (Icons/Kit.figcraft) v2"));
+    let shapes = crate::test_view::flat(&u.frame_output(vec![]).shapes);
+    assert!(crate::test_view::has_text(&shapes, "Kit (Brand/Kit.figcraft) v3"));
+    assert!(!crate::test_view::has_text(&shapes, "Kit (Icons/Kit.figcraft) v2"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -613,8 +613,8 @@ fn dev_mode_publishes_no_library() {
     u.app.ui.left_tab = crate::LeftTab::Assets;
     u.app.ui.libraries = true;
     u.app.ui.right_tab = crate::RightTab::Inspect;
-    let s = crate::live_tests::flat(&u.frame_output(vec![]).shapes);
-    let at = crate::live_tests::text_center(&s, "Publish");
+    let s = crate::test_view::flat(&u.frame_output(vec![]).shapes);
+    let at = crate::test_view::text_center(&s, "Publish");
     u.button(at, true);
     u.button(at, false);
     u.frame(vec![]);

@@ -1,5 +1,5 @@
 //! Find an icon by drawing it (#3161): a sketch, a few strokes of points, is compared with the
-//! shapes of a downloaded library's icons and the closest come first.
+//! shapes of an installed library's icons and the closest come first.
 //!
 //! Both sides become a small grid of ink. The sketch's strokes are drawn as lines; an icon is
 //! rendered and reduced to its outline, so a drawn outline also finds a filled icon. Each is
@@ -271,16 +271,9 @@ fn icon_shape(lib: &Library, variant: &str, name: &str) -> Option<Shape> {
     mask_shape(pix.width() as usize, pix.height() as usize, &ink)
 }
 
-/// (library, variant) → its icons' shapes by name; dropped when the library is installed again.
+/// (library, variant) → its icons' shapes by name.
 type Shapes = HashMap<(&'static str, String), Arc<[(String, Shape)]>>;
 static SHAPES: Mutex<Option<Shapes>> = Mutex::new(None);
-
-/// Forget `lib`'s shapes (it was installed again).
-pub(super) fn forget(lib: &str) {
-    if let Some(cache) = SHAPES.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
-        cache.retain(|(id, _), _| *id != lib);
-    }
-}
 
 /// The shapes of `lib`'s icons in `variant`, built on first use (empty when it isn't installed).
 /// An icon that doesn't render has none.
@@ -387,7 +380,7 @@ fn strokes_param(cmd: &str, p: &Value) -> Result<Vec<Vec<(f64, f64)>>> {
     Ok(strokes)
 }
 
-/// `icons.sketch`: icons of the downloaded libraries ranked by how like a drawing they are.
+/// `icons.sketch`: icons of the installed libraries ranked by how like a drawing they are.
 fn sketch_cmd(_: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "icons.sketch";
     let sketch = sketch_shape(&strokes_param(CMD, p)?).map_err(|e| bad(CMD, e.to_string()))?;
@@ -424,7 +417,7 @@ pub(super) fn spec() -> CommandSpec {
     crate::spec!(
         "icons.sketch",
         "Find icons by drawing",
-        "{strokes (the drawing: a list of strokes, each a list of points [x, y] or {x, y} in any units, y down; at most 20000 points), query? (words the name holds as well), library? (default: every downloaded one), variant? (default: the library's first), limit? (default 50, at most 2000)}  icons of the downloaded libraries ranked by how like the drawing their shape is, wherever and however big it was drawn (shape only: not rotated or mirrored, not stroke order); the first sketch search of a variant renders its icons once → {icons: [{library, variant, name, score (0–1, 1: the same shape)}], total}",
+        "{strokes (the drawing: a list of strokes, each a list of points [x, y] or {x, y} in any units, y down; at most 20000 points), query? (words the name holds as well), library? (default: every installed one), variant? (default: the library's first), limit? (default 50, at most 2000)}  icons of the installed libraries ranked by how like the drawing their shape is, wherever and however big it was drawn (shape only: not rotated or mirrored, not stroke order); the first sketch search of a variant renders its icons once → {icons: [{library, variant, name, score (0–1, 1: the same shape)}], total}",
         false,
         sketch_cmd
     )

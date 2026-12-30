@@ -35,8 +35,8 @@
       <li xml:lang="ru">Прототипирование со взаимодействиями и переходами, режим презентации</li>
       <li>Inspect panel with measurements and code snippets; SVG and PNG export</li>
       <li xml:lang="ru">Панель «Инспектор» с измерениями и фрагментами кода; экспорт в SVG и PNG</li>
-      <li>Every action is a command, scriptable from a CLI, a JSON control channel and an MCP server</li>
-      <li xml:lang="ru">Каждое действие — это команда, которую можно вызывать из CLI, через управляющий канал JSON и сервер MCP</li>
+      <li>Every action is a command, scriptable from a CLI and an MCP server</li>
+      <li xml:lang="ru">Каждое действие — это команда, которую можно вызывать из CLI и через сервер MCP</li>
     </ul>
   </description>
   <launchable type="desktop-id">ai.storyteller.figcraft.desktop</launchable>

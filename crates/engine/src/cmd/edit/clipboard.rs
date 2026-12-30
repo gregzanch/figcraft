@@ -145,18 +145,6 @@ const META_CLOSE: &str = "(/figmeta)";
 /// The key of the file the layers were copied from, from the metadata span of the clipboard's
 /// HTML; a copy's layer ids are only unique within that file. `None` when the HTML has none.
 pub fn design_clipboard_file(html: &str) -> Option<String> {
-    design_clipboard_metadata(html).map(|m| m.file)
-}
-
-/// Source-file identity and optional expiring image locations from a native design copy.
-/// These URLs stay out of document data, command parameters and journals.
-pub struct DesignClipboardMetadata {
-    pub file: String,
-    pub images: BTreeMap<String, String>,
-    pub selected_nodes: Vec<String>,
-}
-
-pub fn design_clipboard_metadata(html: &str) -> Option<DesignClipboardMetadata> {
     use base64::Engine as _;
     let start = html.find(META_OPEN)? + META_OPEN.len();
     let len = html.get(start..)?.find(META_CLOSE)?;
@@ -169,40 +157,7 @@ pub fn design_clipboard_metadata(html: &str) -> Option<DesignClipboardMetadata> 
     let bytes =
         base64::engine::general_purpose::STANDARD.decode(&b64).or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(&b64)).ok()?;
     let meta: Value = serde_json::from_slice(&bytes).ok()?;
-    let file = meta.get("fileKey")?.as_str().filter(|k| super::design_images::valid_file_key(k))?.to_owned();
-    let images = meta
-        .get("imageHashes")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-        .filter(|(k, _)| super::design_images::valid_reference(k))
-        .filter_map(|(k, u)| Some((k.clone(), u.as_str().filter(|url| url.len() <= 16384)?.to_owned())))
-        .collect();
-    let selected_nodes = meta.get("selectedNodeData").and_then(Value::as_str).and_then(selected_source_ids).unwrap_or_default();
-    Some(DesignClipboardMetadata { file, images, selected_nodes })
-}
-
-fn selected_source_ids(records: &str) -> Option<Vec<String>> {
-    if records.len() > 512 {
-        return None;
-    }
-    let mut ids = Vec::new();
-    for record in records.split([',', ';']) {
-        let mut fields = record.split('|');
-        let id = fields.next()?;
-        let flags: Vec<_> = fields.collect();
-        if ids.len() >= 4
-            || !super::design_images::valid_node_id(id)
-            || flags.len() != 3
-            || !flags.iter().all(|v| !v.is_empty() && v.len() <= 10 && v.bytes().all(|b| b.is_ascii_digit()))
-        {
-            return None;
-        }
-        if !ids.iter().any(|existing| existing == id) {
-            ids.push(id.to_owned());
-        }
-    }
-    Some(ids)
+    meta.get("fileKey")?.as_str().filter(|k| super::design_images::valid_file_key(k)).map(str::to_owned)
 }
 
 /// Paste design layers from clipboard HTML or base64 `data`: decode and reject missing,

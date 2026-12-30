@@ -407,7 +407,7 @@ fn paste_here_prefers_a_newer_image_over_copied_layers() {
         ]);
     }
     w.frame(vec![]);
-    let item = crate::live_tests::text_center(&w.shapes, "Paste here");
+    let item = crate::test_view::text_center(&w.shapes, "Paste here");
     for pressed in [true, false] {
         w.frame(vec![
             Event::PointerMoved(item),

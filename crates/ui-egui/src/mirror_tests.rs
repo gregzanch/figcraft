@@ -395,7 +395,7 @@ fn inspect(mirrored: bool) -> Vec<egui::Shape> {
         u.frame(vec![]);
     }
     assert_eq!(u.app.ui.right_width, INSPECT_W, "the Design panel is as wide as asked");
-    crate::live_tests::flat(&u.frame_output(vec![]).shapes)
+    crate::test_view::flat(&u.frame_output(vec![]).shapes)
 }
 
 /// Mirrored, the Inspect tab's rows run from the right: a property's label at the right and its
@@ -403,7 +403,7 @@ fn inspect(mirrored: bool) -> Vec<egui::Shape> {
 #[test]
 fn the_inspect_panels_rows_mirror() {
     let (english, mirrored) = (inspect(false), inspect(true));
-    let measured = crate::live_tests::texts(&english).into_iter().map(|(t, ..)| t).find(|t| t.ends_with("Along the top")).expect("the measurement");
+    let measured = crate::test_view::texts(&english).into_iter().map(|(t, ..)| t).find(|t| t.ends_with("Along the top")).expect("the measurement");
     let panel = (WINDOW_W - INSPECT_W)..=WINDOW_W;
     let texts = ["Measurements", measured.as_str(), "Dev resources", "Spec", "https://example.com/spec", "Width", "300", "Code", "Color format"];
     assert_texts_mirrored(&english, &mirrored, panel, &texts);
@@ -454,7 +454,7 @@ fn first_run(mirrored: bool) -> Vec<egui::Shape> {
     for _ in 0..12 {
         u.frame(vec![]);
     }
-    crate::live_tests::flat(&u.frame_output(vec![]).shapes)
+    crate::test_view::flat(&u.frame_output(vec![]).shapes)
 }
 
 /// Mirrored, the home screen's sidebar is on the right with its icons and labels from the right,
@@ -463,7 +463,7 @@ fn first_run(mirrored: bool) -> Vec<egui::Shape> {
 fn the_home_screen_mirrors() {
     let (english, mirrored) = (first_run(false), first_run(true));
     let (first, second) = (figcraft_engine::templates::TEMPLATES[0].name, figcraft_engine::templates::TEMPLATES[1].name);
-    assert_texts_mirrored(&english, &mirrored, 0.0..=240.0, &["Recents", "Online", "Templates", "Preferences"]);
+    assert_texts_mirrored(&english, &mirrored, 0.0..=240.0, &["Recents", "Templates", "Preferences"]);
     let main =
         ["Recents", "New design file", "Start from a blank canvas", "New board", "Getting started", "Draw a frame", "Add auto layout", first, second];
     assert_texts_mirrored(&english, &mirrored, 240.0..=WINDOW_W, &main);
@@ -510,7 +510,7 @@ fn the_template_kind_filter_mirrors() {
         for _ in 0..4 {
             u.frame(vec![]);
         }
-        let s = crate::live_tests::flat(&u.frame_output(vec![]).shapes);
+        let s = crate::test_view::flat(&u.frame_output(vec![]).shapes);
         (u, s)
     };
     let ((_, english), (mut u, mirrored)) = (shapes(false), shapes(true));
@@ -560,7 +560,7 @@ fn recent_files(mirrored: bool, list: bool) -> (Ui, Vec<egui::Shape>) {
     // placeholder after one settle, so wait (a while) for the names.
     let mut shapes = crate::home_recents_tests::settle(&mut u);
     for _ in 0..20 {
-        if ["art", "pic"].iter().all(|n| crate::live_tests::has_text(&shapes, n)) {
+        if ["art", "pic"].iter().all(|n| crate::test_view::has_text(&shapes, n)) {
             break;
         }
         shapes = crate::home_recents_tests::settle(&mut u);
@@ -601,23 +601,6 @@ fn the_arrows_follow_a_mirrored_grid() {
     assert!(on(&u, "art"), "{}", crate::a11y::focused_name(&u.ctx));
 }
 
-/// The Online section with one shared file.
-fn online(mirrored: bool) -> Vec<egui::Shape> {
-    use crate::online_tests::{SERVER, harness, open, record};
-    let (mut h, _) = harness(vec![record(SERVER, "a", true)]);
-    h.app.ui.mirrored = mirrored;
-    h.frames(2);
-    open(&mut h);
-    h.frames(3)
-}
-
-/// Mirrored, the Online list's title and rows run from the right.
-#[test]
-fn the_online_list_mirrors() {
-    let (english, mirrored) = (online(false), online(true));
-    assert_texts_mirrored(&english, &mirrored, 240.0..=WINDOW_W, &["Online files", "File a"]);
-}
-
 /// The Assets panel's x range: on the left after the rail, or mirrored on the right before it.
 fn assets_panel(u: &Ui) -> (f32, f32) {
     let w = u.app.ui.left_width;
@@ -655,7 +638,7 @@ fn span(u: &Ui, r: egui::Rect) -> (f32, f32) {
 /// The shapes of one frame, flattened.
 fn painted_shapes(u: &mut Ui) -> Vec<egui::Shape> {
     u.frame(vec![]);
-    crate::live_tests::flat(&u.frame_output(vec![]).shapes)
+    crate::test_view::flat(&u.frame_output(vec![]).shapes)
 }
 
 /// Where the first text `s` painted in the Assets panel starts, measured from the panel's start
@@ -724,7 +707,7 @@ fn assets_layout(u: &mut Ui) -> AssetsLayout {
     };
     let search_field = span(u, rect_with(&|r| r.contains(hint.center())).expect("the search field"));
     let tile = span(u, rect_with(&|r| r.width() > 40.0 && (r.width() - r.height()).abs() < 0.5).expect("the component's tile"));
-    let folder = crate::live_tests::texts(&shapes).into_iter().find(|(t, _, _)| t.ends_with("Buttons")).expect("the folder heading").0;
+    let folder = crate::test_view::texts(&shapes).into_iter().find(|(t, _, _)| t.ends_with("Buttons")).expect("the folder heading").0;
     let (folder_name, folder_rect) = text_span(u, &shapes, &folder);
     let folder_chevron = marks_at(u, &shapes, folder_rect.center().y, 20.0);
     let (tile_name, _) = text_span(u, &shapes, "Primary");
@@ -919,7 +902,7 @@ fn the_version_history_mirrors_from_its_right_end() {
         u.frame(vec![]);
         let shapes = painted_shapes(&mut u);
         let item = |s: &str| {
-            let (_, p, size) = crate::live_tests::texts(&shapes).into_iter().find(|(t, _, _)| t == s).unwrap_or_else(|| panic!("no menu item {s:?}"));
+            let (_, p, size) = crate::test_view::texts(&shapes).into_iter().find(|(t, _, _)| t == s).unwrap_or_else(|| panic!("no menu item {s:?}"));
             egui::Rect::from_min_size(p, size)
         };
         let (restore, rename) = (item("Restore this version"), item("Rename"));
@@ -1292,7 +1275,7 @@ fn the_colour_picker_reads_from_the_right_when_mirrored() {
     let eyedropper = span_of(&rtl, "Pick color (I)");
     assert!(eyedropper.1 < rect.width() / 2.0, "the eyedropper at the right: {eyedropper:?}");
     // The hue strip is a scale of values: red (hue 0) stays at its left end.
-    let shapes = crate::live_tests::flat(&arabic.frame_output(vec![]).shapes);
+    let shapes = crate::test_view::flat(&arabic.frame_output(vec![]).shapes);
     let hue = shapes
         .iter()
         .find_map(|s| match s {

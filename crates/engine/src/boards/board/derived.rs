@@ -58,7 +58,7 @@ const MAX_SHAPE_HEIGHT: f64 = 100_000.0;
 /// ways, their centre staying put ([`BoardShape::grows_both_ways`]), back to exactly where they
 /// were given, also after the outline changed (the box as given is kept in `set_at`, whichever way
 /// it grows). A resize marks its height as given ([`crate::cmd::props::give_size`]), which becomes
-/// `set_height`; any other height (an undo, a paste, an edit from a live session) keeps the
+/// `set_height`; any other height (an undo, a paste, a branch merge) keeps the
 /// `set_height` it comes with. A height given shorter than the
 /// text needs is kept (`short`): the text is cut off with an ellipsis and typing doesn't grow it
 /// until it is fitted again (`board.fitShape`) or given another height. Text that is not sized by
@@ -72,8 +72,8 @@ fn fit_shape(doc: &mut Document, id: NodeId, was: Option<(f64, BoardShape)>) {
     }
     let Some(need) = text_need(doc, id, shape, w, stored.cut) else { return };
     // Only a height given here on purpose (`given`, set by a resize) is taken as the one to keep.
-    // Any other height (fitting's, an undo's, or one a live session merged in, perhaps beside
-    // another person's change of outline) follows the height kept, so a grown height is never
+    // Any other height (fitting's, an undo's, or one a branch merged in, perhaps beside
+    // a change of outline) follows the height kept, so a grown height is never
     // mistaken for a given one.
     let given = stored.given;
     let kept = stored.set_height.filter(|s| s.is_finite() && *s >= 0.0).unwrap_or(h);
@@ -82,12 +82,12 @@ fn fit_shape(doc: &mut Document, id: NodeId, was: Option<(f64, BoardShape)>) {
     // A height given by a resize is kept whenever the text needs more, however little.
     let short = if given && resized { need > h + 1e-6 } else { stored.short };
     // A shape made shorter than its text by hand is as tall as it was given, whatever height an
-    // edit from elsewhere (a live session merging another person's grown height) brought.
+    // edit from elsewhere (a branch merging a grown height) brought.
     let fit = if short { set } else { set.max(need) };
     let grown = fit > set + 1e-6;
     // The box as given, kept while the shape stays where fitting put it (else it was moved: the
     // box is where it is now), so it shrinks back to exactly there with no drift. Where fitting
-    // put it follows the outline it had then, or the one it has (an edit from a live session
+    // put it follows the outline it had then, or the one it has (an edit merged from a branch
     // arrives fitted to its new outline).
     let lift = |kind: BoardShape, height: f64, from: f64| if kind.grows_both_ways() { (height - from) / 2.0 } else { 0.0 };
     let [a, b, c, d, e, f] = n.transform.as_coeffs();

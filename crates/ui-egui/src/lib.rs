@@ -5,23 +5,10 @@
 //! below this crate knows about egui, so the frontend can be replaced.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
-/// FigCraft as craft-update knows it, with its 128 px icon and accent colour: the update
-/// prompt shows both, and an AppImage's menu entry gets the icon.
-#[cfg(not(target_arch = "wasm32"))]
-pub const UPDATE_APP: craft_update::app::App = craft_update::app::App {
-    icon_png: Some(include_bytes!("../../../assets/app-icon/hicolor/128x128/apps/ai.storyteller.figcraft.png")),
-    accent: Some([0x02, 0xda, 0x96]),
-    ..craft_update::suite::FIGCRAFT
-};
-
 pub mod a11y;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod agents;
 pub mod bidi;
 pub mod canvas;
 pub mod channel;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod chat;
 pub mod cjk;
 mod combo_menu;
 pub mod control;
@@ -31,37 +18,28 @@ mod design_paste;
 pub mod dialogs;
 pub mod document_store;
 pub mod framework;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod generate_vector;
 pub mod home;
 pub mod i18n;
 pub mod icons;
-pub mod live;
 pub mod menus;
 pub mod motion;
 pub mod notices;
 mod packed;
 pub mod pending_open;
+pub(crate) mod people;
 pub mod popover;
 pub mod present;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod rename_layers;
 pub mod restore;
 pub mod shortcuts;
 pub mod tabs;
 pub mod theme;
 pub mod toolbar;
 pub mod ui_scale;
-pub mod view_only;
 pub mod widgets;
 pub mod windows;
 
 #[cfg(test)]
 mod accent_preferences_tests;
-#[cfg(test)]
-mod agent_roots_tests;
-#[cfg(test)]
-mod agents_preferences_tests;
 #[cfg(test)]
 mod align_grid_double_click_tests;
 #[cfg(test)]
@@ -88,8 +66,6 @@ mod board_stack_ui_tests;
 mod board_ui_tests;
 #[cfg(test)]
 mod bound_paint_chip_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod chat_tests;
 #[cfg(test)]
 mod cjk_ui_size_tests;
 #[cfg(test)]
@@ -99,25 +75,17 @@ mod control_async_tests;
 #[cfg(test)]
 mod design_map_tests;
 #[cfg(test)]
-mod embed_tests;
-#[cfg(test)]
 mod emoji_font_tests;
 #[cfg(test)]
 mod eraser_bar_tests;
 #[cfg(test)]
 mod find_results_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod generate_vector_tests;
 #[cfg(test)]
 mod image_double_click_tests;
 #[cfg(test)]
 mod ink_bar_pens_tests;
 #[cfg(test)]
 mod point_accent_tests;
-#[cfg(test)]
-mod publish_withdraw_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod rename_layers_tests;
 #[cfg(test)]
 mod sandbox_unreadable_tests;
 #[cfg(test)]
@@ -296,33 +264,9 @@ mod layout_scroll_click_tests;
 #[cfg(test)]
 mod layout_settings_tests;
 #[cfg(test)]
-mod library_beacon_tests;
-#[cfg(test)]
-mod library_compare_tests;
-#[cfg(test)]
 mod link_paste_tests;
 #[cfg(test)]
 mod linked_style_row_tests;
-#[cfg(test)]
-mod live_chat_tests;
-#[cfg(test)]
-mod live_docs_tests;
-#[cfg(test)]
-mod live_join_tests;
-#[cfg(test)]
-mod live_joining_tests;
-#[cfg(test)]
-mod live_layer_link_tests;
-#[cfg(test)]
-mod live_publish_to_tests;
-#[cfg(test)]
-mod live_server_tests;
-#[cfg(test)]
-mod live_share_tests;
-#[cfg(test)]
-mod live_tests;
-#[cfg(test)]
-mod live_text_tests;
 #[cfg(test)]
 mod local_fonts_tests;
 #[cfg(test)]
@@ -370,8 +314,6 @@ mod notices_tests;
 #[cfg(test)]
 mod number_format_tests;
 #[cfg(test)]
-mod online_tests;
-#[cfg(test)]
 mod open_issues_tests;
 #[cfg(test)]
 mod padding_individual_tests;
@@ -408,8 +350,6 @@ mod plugin_import_tests;
 mod plugin_panel_tests;
 #[cfg(test)]
 mod plugin_save_ui_tests;
-#[cfg(test)]
-mod plugins_browse_tests;
 #[cfg(test)]
 mod popover_tests;
 #[cfg(test)]
@@ -468,8 +408,6 @@ mod selection_colors_picker_tests;
 #[cfg(test)]
 mod selection_colors_tests;
 #[cfg(test)]
-mod server_files_tests;
-#[cfg(test)]
 mod shortcut_file_tests;
 #[cfg(test)]
 mod shortcut_keys_tests;
@@ -496,6 +434,8 @@ mod tab_groups_tests;
 #[cfg(test)]
 mod table_paste_tests;
 #[cfg(test)]
+pub(crate) mod test_view;
+#[cfg(test)]
 mod text_enter_tests;
 #[cfg(test)]
 mod text_link_tests;
@@ -515,10 +455,6 @@ mod ui_params_tests;
 mod ui_scale_tests;
 #[cfg(test)]
 mod unconnected_library_tests;
-#[cfg(test)]
-mod usage_chart_tests;
-#[cfg(test)]
-mod usage_summary_tests;
 #[cfg(test)]
 mod variable_picker_tests;
 #[cfg(test)]
@@ -568,8 +504,6 @@ mod version_compare_ui_tests;
 #[cfg(test)]
 mod video_layer_icon_tests;
 #[cfg(test)]
-mod view_only_tests;
-#[cfg(test)]
 mod vote_history_ui_tests;
 #[cfg(test)]
 mod vote_voters_tests;
@@ -593,7 +527,6 @@ pub use canvas::frame_labels;
 pub use canvas::frame_stats;
 pub use canvas::guides;
 pub use canvas::handles;
-pub use canvas::live_text;
 pub use canvas::measure_overlay;
 pub use canvas::mind_handles;
 pub use canvas::place_queue;
@@ -610,12 +543,10 @@ pub use dialogs::import_report;
 pub use dialogs::missing_fonts;
 pub use dialogs::plugins_ui;
 pub use dialogs::sampled_color;
-pub use dialogs::updates_ui;
 pub use dialogs::variables_panel;
 pub use dialogs::version_compare;
 pub use home::home_projects;
 pub use home::home_recents;
-pub use home::online;
 pub use panels::assets_panel;
 pub use panels::component_panel;
 pub use panels::dev_compare;
@@ -776,8 +707,6 @@ pub struct UiState {
     /// The tab the About window shows.
     pub about_tab: dialogs::AboutTab,
     pub preferences: bool,
-    /// The AI agents window, opened from Preferences (desktop, with the suite's `AI-MCP` flag).
-    pub agent_settings: bool,
     /// A menu command that needs a value before the engine can run it.
     pub menu_input: Option<dialogs::MenuInput>,
     /// The GIF being made a step a frame for a browser download (`menus::poll_gif_export`).
@@ -823,8 +752,6 @@ pub struct UiState {
     pub preview: Option<present::Pane>,
     /// A presentation in an OS window of its own beside the editor, when open.
     pub present_window: Option<present::PresentWindow>,
-    /// The window only presents one file, with no editor ([`view_only`]).
-    pub view_only: Option<view_only::ViewOnly>,
     pub picker: Option<colorpicker::PickerTarget>,
     /// The picker target and document/page it belongs to, for safe retargeting across tabs.
     pub(crate) picker_context: Option<(colorpicker::PickerTarget, u64, NodeId, bool)>,
@@ -1012,16 +939,10 @@ pub struct UiState {
     pub nav: a11y::Nav,
     /// The Manage plugins window is open.
     pub plugins_window: bool,
-    /// The Manage plugins window's tab, directory fields and pending install.
-    pub plugins_manage: plugins_ui::PluginsWindow,
     /// A plugin command's parameters form, when open.
     pub plugin_form: Option<plugins_ui::PluginForm>,
     /// The plugins whose docked panels were open last frame: a newly docked one shows its tab.
     pub docked_plugins: Vec<String>,
-    /// Live sessions: remote cursors as drawn, the Join dialog.
-    pub live: live::LiveUi,
-    /// Home ▸ Online.
-    pub online: online::OnlineUi,
     /// The window was asked to close with unsaved changes: the question shows.
     pub confirm_close: bool,
     /// A tab was asked to close with unsaved changes: the question for it, then its save.
@@ -1074,7 +995,6 @@ impl Default for UiState {
             about: false,
             about_tab: dialogs::AboutTab::About,
             preferences: false,
-            agent_settings: false,
             menu_input: None,
             gif_export: None,
             rename_file: false,
@@ -1102,7 +1022,6 @@ impl Default for UiState {
             present_view: present::PresentView::default(),
             preview: None,
             present_window: None,
-            view_only: None,
             picker: None,
             picker_context: None,
             crop: None,
@@ -1193,11 +1112,8 @@ impl Default for UiState {
             design_map: false,
             nav: a11y::Nav::default(),
             plugins_window: false,
-            plugins_manage: plugins_ui::PluginsWindow::default(),
             plugin_form: None,
             docked_plugins: Vec::new(),
-            live: live::LiveUi::default(),
-            online: online::OnlineUi::default(),
             confirm_close: false,
             close_tab: None,
             close_after_save_as: None,
@@ -1240,9 +1156,6 @@ pub struct FigApp {
     /// Off-UI-thread workers for slow control requests (`file.save` and `ui.render`).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) async_control: control_async::AsyncControl,
-    /// The in-app agent's panel: its conversation, the provider settings and the worker thread.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub chat: chat::Chat,
     /// Windows a control request waits for: the window's pass count when the wait began and the
     /// app-clock time it began, to tell a window that stopped drawing ([`control::background`]).
     control_waits: std::collections::BTreeMap<u64, (u64, f64)>,
@@ -1256,8 +1169,6 @@ pub struct FigApp {
     pub windows: windows::Windows,
     /// `window.new` / `window.focus` asked for by commands, for the end of the frame.
     window_requests: Vec<figcraft_engine::UiRequest>,
-    /// Commands waiting for a server ([`FigApp::run_background`]) and what to do with their results.
-    waiting: Vec<(String, Done)>,
     /// The screens there are, `[x, y, width, height]` in screen points (the app says; none known
     /// in the browser and in tests): restored windows open on them.
     pub monitors: Vec<[f32; 4]>,
@@ -1282,14 +1193,6 @@ pub struct FigApp {
     /// The automation roots the app was started with: every frame and control request runs
     /// confined to them ([`windows::guard`]).
     pub automation_roots: Option<Arc<figcraft_engine::file_access::Roots>>,
-    /// Agents in the open window through the ArtCraft Launcher's switch (#2963); `None` in a
-    /// Nightly, which never opens the control channel, and in tests.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub agents: Option<agents::Agents>,
-    /// The agent folders the Agent tab's own agent is confined to when the app has no automation
-    /// roots (#3866).
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) in_app_folders: agents::InAppFolders,
     /// The active-document id when synthetic input was queued: a batch is dropped when the file
     /// changed before a UI pass applied it.
     pub(crate) control_input_doc: Option<u64>,
@@ -1329,8 +1232,6 @@ pub struct FigApp {
     ui_frame_stamp: Option<(egui::ViewportId, u64)>,
     /// IME owner/generation/change-cause state for the on-canvas text editor, per viewport.
     pub(crate) ime: egui::ime_context::ImeContextTracker,
-    /// The check for a newer release and its prompt (desktop; [`updates_ui`]).
-    pub(crate) updates_rt: updates_ui::Runtime,
     /// The framework dialogs (the update dialogs), run once per frame after the main window's UI.
     pub framework_dialogs: craft_ui::dialog::DialogHost,
     /// Who FigCraft is to the framework's dialogs ([`framework::host`]).
@@ -1341,9 +1242,6 @@ pub struct FigApp {
     #[cfg(test)]
     pub(crate) ime_observations: u32,
 }
-
-/// What to do with the result of a command run in the background.
-pub type Done = Box<dyn FnOnce(&mut FigApp, &egui::Context, Value)>;
 
 #[cfg(test)]
 mod selection_spacing_tests;

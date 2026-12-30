@@ -58,17 +58,9 @@ pub fn start() {
         // confirmed saves: a document save waits for its `saved` (`host_saves`).
         let confirms_saves = crate::query::confirms_saves(&query(), canvas.get_attribute("data-save").as_deref());
         let control_attribute = canvas.has_attribute("data-control");
-        // The server the page names for itself: the default for sharing, and the only one a host's
-        // `figcraft:publish` goes to.
-        let page_server = page_meta("figcraft-server").as_deref().and_then(crate::query::page_server);
-        // `<web>embed`: the one page other sites may frame is only ever an embed (no host, no
-        // workspace, no editor), whatever its query or fragment says.
-        let embed_page = crate::query::embed_page(&web_sys::window().and_then(|w| w.location().pathname().ok()).unwrap_or_default());
         // `data-document-key`: the page is for one document kept in the browser (`page_document`).
-        let named = crate::page_document::named(
-            canvas.get_attribute("data-document-key").filter(|_| !embed_page).as_deref(),
-            canvas.get_attribute("data-document-name").as_deref(),
-        );
+        let named =
+            crate::page_document::named(canvas.get_attribute("data-document-key").as_deref(), canvas.get_attribute("data-document-name").as_deref());
         let named = match named {
             crate::page_document::Named::Nothing => None,
             crate::page_document::Named::Document { key, name } => Some((key, name)),
@@ -78,18 +70,7 @@ pub fn start() {
                 return;
             }
         };
-        let bridge = (!embed_page && named.is_none()).then(|| crate::host::Bridge::connect(&canvas, confirms_saves, page_server.clone())).flatten();
-        // Workspace mode (`crate::workspace`): every file the page makes or opens is kept on its
-        // server. Not in host mode, where the host keeps the files.
-        let workspace = page_server
-            .clone()
-            .filter(|_| {
-                !embed_page
-                    && bridge.is_none()
-                    && named.is_none()
-                    && page_meta("figcraft-workspace").is_some_and(|c| c.trim().eq_ignore_ascii_case("on"))
-            })
-            .map(crate::workspace::Workspace::new);
+        let bridge = named.is_none().then(|| crate::host::Bridge::connect(&canvas, confirms_saves)).flatten();
         let app_bridge = bridge.clone();
         HOST_MODE.with(|h| h.set(bridge.is_some() || named.is_some()));
         let keeps_document = named.is_some();
@@ -113,30 +94,12 @@ pub fn start() {
                         log::info!("figcraft-web: wgpu backend {:?}", rs.adapter.get_info().backend);
                     }
                     let reduce_motion = web_sys::window().and_then(|w| w.match_media("(prefers-reduced-motion: reduce)").ok().flatten());
-                    let hash = web_sys::window().and_then(|w| w.location().hash().ok()).unwrap_or_default();
-                    // `#present=<file>&start=<frame>`: the page only presents that file (not in host
-                    // mode, where the host sends the files).
-                    let present = crate::query::present_entry(&hash)
-                        .filter(|_| app_bridge.is_none() && named.is_none())
-                        .map(|(file, start)| (decoded(file), start.map(decoded)));
-                    // `<web>embed#join=<view link>`: the page shows that file read-only, framed by
-                    // another page; without a link it only says so.
-                    let embed = embed_page
-                        .then(|| crate::query::embed(&hash).map(|(link, play)| (decoded(link), play.is_some(), play.flatten().map(decoded))));
-                    let present = present.filter(|_| embed.is_none());
-                    // A page that only presents or embeds keeps its file off the workspace.
-                    let workspace = workspace.filter(|_| present.is_none() && embed.is_none());
                     // Host mode: the host sends the file to edit, so start with no document (the
-                    // home screen), as the desktop app does without a file; so does a page that
-                    // only presents or embeds, and a workspace, whose files are on its server.
-                    // Otherwise the session starts with one new document.
+                    // home screen), as the desktop app does without a file. Otherwise the session
+                    // starts with one new document.
                     // A page for one document opens it once it is read.
-                    let empty = named.is_some() || app_bridge.is_some() || present.is_some() || embed.is_some() || workspace.is_some();
+                    let empty = named.is_some() || app_bridge.is_some();
                     let mut session = if empty { Session::empty() } else { Session::new() };
-                    // The host names its own server: the default for sharing, codes and the team list.
-                    if let Some(server) = page_server {
-                        session.prefs.publish_server = server;
-                    }
                     crate::kept::restore_name(&mut session, local_storage().and_then(|s| s.get_item(NAME_KEY).ok().flatten()));
                     crate::kept::restore_timer_music(&mut session, local_storage().and_then(|s| s.get_item(MUSIC_KEY).ok().flatten()));
                     let bools =
@@ -145,15 +108,10 @@ pub fn start() {
                     // Before the app is made, so the menus and the canvas start with your keys.
                     let shortcuts_left_out =
                         crate::kept::restore_shortcuts(&mut session, local_storage().and_then(|s| s.get_item(SHORTCUTS_KEY).ok().flatten()));
-                    // A page that only presents leaves the files the last page kept for the editor, and so
-                    // does a host's page: the host keeps its files, and the copies are the origin's. An
-                    // embed above all: the page framing it must never get this site's files.
-                    let editor = app_bridge.is_none() && named.is_none() && present.is_none() && embed.is_none();
+                    // A host's page leaves the files the last page kept for the editor: the host keeps its
+                    // files, and the copies are the origin's.
+                    let editor = app_bridge.is_none() && named.is_none();
                     let recovered = crate::recovery::reopen(&mut session, editor, || take_unsaved(RECOVERY_KEY));
-                    // Live sessions: the browser joins sessions and publishes files to servers;
-                    // whatever arrives on the socket wakes the page for a frame.
-                    let ctx = cc.egui_ctx.clone();
-                    session.live.install(Box::new(figcraft_collab_net::NetLink::new(std::sync::Arc::new(move || ctx.request_repaint()))));
                     let shortcuts = crate::kept::KeptShortcuts::new(&session.prefs);
                     let music = crate::kept::KeptTimerMusic::new(&session.prefs);
                     let sticker_recents = crate::kept::KeptStickerRecents::new(&session.prefs);
@@ -174,10 +132,6 @@ pub fn start() {
                     );
                     fig.note_recovered(recovered);
                     fig.note_shortcuts_left_out(&shortcuts_left_out);
-                    // A workspace opens on its files: Home ▸ Online lists the team's.
-                    if workspace.is_some() {
-                        fig.ui.home_view.section = figcraft_ui_egui::home::Section::Online;
-                    }
                     if let Err(e) = crate::pasted::install(cc.egui_ctx.clone()) {
                         log::error!("couldn't listen for pasted images: {e:?}");
                     }
@@ -191,21 +145,6 @@ pub fn start() {
                     {
                         crate::host::Bridge::set_author(&mut fig, &author);
                     }
-                    // An embed joins its view link at once; `#present=`: open the file and present it;
-                    // `#join=<link>`: join that session, as opening an invite link does on the desktop.
-                    let mut prototype = None;
-                    if let Some(embed) = embed {
-                        let (link, play, start) = embed.map_or((None, false, None), |(link, play, start)| (Some(link), play, start));
-                        if play {
-                            prototype = crate::embed_messages::Bridge::connect(cc.egui_ctx.clone());
-                        }
-                        figcraft_ui_egui::view_only::embed(&mut fig, link.as_deref(), play, start);
-                    } else if let Some((file, start)) = present {
-                        let (name, read) = fetch_prototype(&file);
-                        figcraft_ui_egui::view_only::open(&mut fig, &name, read, start);
-                    } else if let Some(link) = crate::query::join_link(&hash).filter(|_| document.is_none()) {
-                        figcraft_ui_egui::live::open_invite(&mut fig, &decoded(link));
-                    }
                     // `?control` (or `data-control` on the canvas): `window.figcraft`, the page's control channel
                     // (crate::api), opt-in.
                     if crate::query::control(&query(), control_attribute) {
@@ -218,7 +157,7 @@ pub fn start() {
                     if let Some(bridge) = &app_bridge {
                         bridge.listen(cc.egui_ctx.clone());
                     }
-                    Ok(Box::new(WebShell { fig, host: app_bridge, document, prototype, workspace }))
+                    Ok(Box::new(WebShell { fig, host: app_bridge, document }))
                 }),
             )
             .await;
@@ -343,57 +282,9 @@ pub(crate) fn offer_on_loading(label: &str, clicked: impl FnMut() + 'static) {
     let _ = button.focus();
 }
 
-/// `escaped`, unescaped (as it is when it can't be).
-fn decoded(escaped: &str) -> String {
-    js_sys::decode_uri_component(escaped).ok().and_then(|s| s.as_string()).unwrap_or_else(|| escaped.to_string())
-}
-
-/// The prototype file `file` names (a path or URL, unescaped) and its contents on their way. Only a
-/// file on this page's own site is fetched ([`crate::query::same_site`]).
-fn fetch_prototype(file: &str) -> (String, figcraft_ui_egui::ReadFuture) {
-    let location = web_sys::window().map(|w| w.location());
-    let base = location.as_ref().and_then(|l| l.href().ok()).unwrap_or_default();
-    let page_origin = location.as_ref().and_then(|l| l.origin().ok()).unwrap_or_default();
-    let url = web_sys::Url::new_with_base(file, &base).ok().filter(|u| crate::query::same_site(&u.protocol(), &u.origin(), &page_origin));
-    let Some(url) = url else {
-        let why = figcraft_ui_egui::view_only::elsewhere(file);
-        return (crate::query::file_name(file), Box::pin(std::future::ready(Err(why))));
-    };
-    let name = crate::query::file_name(&decoded(&url.pathname()));
-    (name.clone(), Box::pin(fetch_bytes(url.href(), name)))
-}
-
-/// The file at `href` (on this page's site), named `name` in what the user is told.
-async fn fetch_bytes(href: String, name: String) -> Result<Vec<u8>, String> {
-    use wasm_bindgen_futures::JsFuture;
-    let failed = |why: &str| figcraft_ui_egui::view_only::not_downloaded(&name, why);
-    let js = |e: wasm_bindgen::JsValue| failed(&e.as_string().unwrap_or_else(|| format!("{e:?}")));
-    let window = web_sys::window().ok_or_else(|| failed("no window"))?;
-    let init = web_sys::RequestInit::new();
-    // This site only, its redirects too; its cookies go along, as they do for the page.
-    init.set_mode(web_sys::RequestMode::SameOrigin);
-    init.set_credentials(web_sys::RequestCredentials::SameOrigin);
-    let response: web_sys::Response = JsFuture::from(window.fetch_with_str_and_init(&href, &init)).await.map_err(js)?.dyn_into().map_err(js)?;
-    if !response.ok() {
-        return Err(failed(&format!("{} {}", response.status(), response.status_text())));
-    }
-    // Refused before it is read when the site says it is too large, and after if it said nothing.
-    let said = response.headers().get("content-length").ok().flatten().and_then(|l| l.parse::<f64>().ok()).unwrap_or(0.0);
-    figcraft_ui_egui::browser_can_read(&name, said)?;
-    let body = js_sys::Uint8Array::new(&JsFuture::from(response.array_buffer().map_err(js)?).await.map_err(js)?);
-    figcraft_ui_egui::browser_can_read(&name, f64::from(body.length()))?;
-    Ok(body.to_vec())
-}
-
 /// The page's local storage (`None` where the browser keeps none, e.g. storage turned off).
 fn local_storage() -> Option<web_sys::Storage> {
     web_sys::window().and_then(|w| w.local_storage().ok().flatten())
-}
-
-/// The `content` of the page's `<meta name="…">`, if it has one.
-fn page_meta(name: &str) -> Option<String> {
-    let document = web_sys::window()?.document()?;
-    document.query_selector(&format!("meta[name=\"{name}\"]")).ok().flatten()?.get_attribute("content")
 }
 
 /// The clock confirmed saves time out by (milliseconds; `Date.now()`, which
@@ -416,17 +307,14 @@ struct WebShell {
     host: Option<crate::host::Bridge>,
     /// The page's own document (`data-document-key`): opened first, saved as it changes.
     document: Option<crate::page_document::PageDocument>,
-    prototype: Option<crate::embed_messages::Bridge>,
-    /// Workspace mode: new files go to the page's server (`crate::workspace`).
-    workspace: Option<crate::workspace::Workspace>,
 }
 
 impl eframe::App for WebShell {
     // eframe runs `logic` for visible tabs and, with only `run_logic`, for hidden ones: keep
-    // autosave/live/control deadlines moving without a paint. `FigApp::ui` does not repeat it.
+    // autosave/control deadlines moving without a paint. `FigApp::ui` does not repeat it.
     /// Run the browser shell's eframe logic callback: handle what the host sent (its files join
     /// the app's open queue, its save confirmations mark documents saved), guard `background_tick`
-    /// so hidden tabs still advance autosave, live and control deadlines without painting, and
+    /// so hidden tabs still advance autosave and control deadlines without painting, and
     /// report unsaved changes to the host. `FigApp::ui` does not repeat it.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Every frame, hidden or not, starts here: what the last one left is what a panic keeps.
@@ -448,19 +336,6 @@ impl eframe::App for WebShell {
             }
         }
         figcraft_ui_egui::windows::guard(&mut self.fig, ctx, |fig| fig.background_tick(ctx));
-        if let Some(workspace) = &mut self.workspace {
-            let s = &self.fig.session;
-            // `collab.publish` publishes the file in front: bring the chosen one there for it (a
-            // recovered file may be behind), then put back the one you had.
-            if let Some((uid, params)) = workspace.next_publish(s)
-                && let Some(index) = s.docs.iter().position(|d| d.uid == uid)
-            {
-                let front = s.active;
-                self.fig.run("doc.switch", serde_json::json!({ "index": index }));
-                self.fig.run("collab.publish", params);
-                self.fig.run("doc.switch", serde_json::json!({ "index": front }));
-            }
-        }
         // The host hears when unsaved changes appear or go away (crate::host).
         if let Some(bridge) = &self.host {
             bridge.set_dirty(self.fig.session.docs.iter().any(|d| d.is_dirty()));
@@ -492,17 +367,7 @@ impl eframe::App for WebShell {
             return;
         }
         self.fig.control_queue.extend(crate::api::take_requests());
-        if ui.ctx().current_pass_index() == 0
-            && let Some(bridge) = &self.prototype
-        {
-            bridge.navigate(self.fig.ui.present.as_mut(), ui.ctx());
-        }
         self.fig.ui(ui);
-        if !ui.ctx().will_discard()
-            && let Some(bridge) = &mut self.prototype
-        {
-            bridge.shown(self.fig.ui.present.as_ref());
-        }
         // The fonts on this computer that text asked for this frame are read; once one is in,
         // auto-sizing text measured in a fallback fits it.
         crate::local_fonts::load_wanted(ui.ctx());
@@ -634,24 +499,6 @@ impl Services for WebServices {
         let Some(clipboard) = clipboard else { return Box::pin(std::future::ready(Err(()))) };
         let read = clipboard.read_text();
         Box::pin(async move { wasm_bindgen_futures::JsFuture::from(read).await.map(|t| t.as_string()).map_err(|_| ()) })
-    }
-    fn open_url(&mut self, url: &str) {
-        let Some(window) = web_sys::window() else { return };
-        if let Err(e) = window.open_with_url_and_target_and_features(url, "_blank", "noopener,noreferrer") {
-            log::error!("couldn't open {url}: {e:?}");
-        }
-    }
-    /// The page itself goes to `url` (an Open link action that doesn't open a new tab). Only web
-    /// and mail links reach here ([`figcraft_engine::doc_urls::openable`]).
-    fn open_url_here(&mut self, url: &str) {
-        if let Some(document) = &self.document {
-            document.leave_for(url, &self.ctx);
-            return;
-        }
-        let Some(window) = web_sys::window() else { return };
-        if let Err(e) = window.location().set_href(url) {
-            log::error!("couldn't open {url}: {e:?}");
-        }
     }
     fn reduce_motion(&self) -> bool {
         self.reduce_motion.as_ref().is_some_and(web_sys::MediaQueryList::matches)

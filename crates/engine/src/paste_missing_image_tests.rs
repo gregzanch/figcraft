@@ -98,10 +98,8 @@ fn metadata_keeps_valid_source_image_references_in_large_copies() {
             json!({"fileKey": file, "imageHashes": {(&key): "https://s3-alpha-sig.figma.com/image", "../bad": "bad"}, "padding": "x".repeat(70000)});
         format!("(figmeta){}(/figmeta)", base64::engine::general_purpose::STANDARD.encode(metadata.to_string()))
     };
-    let meta = crate::cmd::edit::design_clipboard_metadata(&source("File1")).unwrap();
-    assert_eq!(meta.images.len(), 1);
-    assert!(meta.images.contains_key(&key));
-    assert!(crate::cmd::edit::design_clipboard_metadata(&source("../File1")).is_none());
+    assert_eq!(crate::cmd::edit::design_clipboard_file(&source("File1")).as_deref(), Some("File1"));
+    assert!(crate::cmd::edit::design_clipboard_file(&source("../File1")).is_none());
 }
 
 #[test]

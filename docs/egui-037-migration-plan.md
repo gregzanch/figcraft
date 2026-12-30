@@ -1,5 +1,11 @@
 # FigCraft egui 0.37 migration plan
 
+> **Upstream's record.** This page comes from upstream FigCraft and is kept for the parts that still
+> apply. Whatever it says about live sessions, servers, online sharing, team libraries, plugin
+> directories, plugin web requests, link previews, the in-app agent, the control channel, font and
+> icon downloads, links opened in the browser or update checks describes features this version doesn't have:
+> see [offline.md](offline.md).
+
 Status update (2026-10-25): The migration integrates main `92682728` and pins egui 0.37, winit and craft-window. Required-font CI run `egui037-fig-review-full-ci-20261025-0803` passed 3,306 test executions, zero failures and nine ignored across 71 summaries, including WASM and all three plugin bundles. Screenshot encoding now precedes a shared final-write/reply gate: timeout cancellation cannot overtake a committed file, and a fresh deadline check rejects a late write. A regression through the actual arrival path failed with the previous write behavior and passed with the gate. Native visible GUI/browser workflows, native IME, paired app performance and current-source platform/release installation remain open. Human review and human merge are required.
 
 The original planning record below is historical.

@@ -26,7 +26,7 @@ const HEIGHT: f32 = 40.0;
 
 /// The bar over the image in crop mode, while the file can be edited.
 pub(crate) fn show(app: &mut FigApp, ctx: &egui::Context) {
-    let shown = crate::handles::crop_mode_image(app).filter(|_| app.session.active_read_only().is_none());
+    let shown = crate::handles::crop_mode_image(app);
     // A chosen ratio holds while the box has it: an undo that brings back another shape is Free.
     if let (Some((_, ratio)), Some((id, ..))) = (app.ui.crop_ratio, shown)
         && app.session.doc().ok().and_then(|d| d.node(id)).is_none_or(|n| ((n.width / n.height) / ratio - 1.0).abs() > 1e-6)

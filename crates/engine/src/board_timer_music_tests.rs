@@ -5,7 +5,6 @@ use figcraft_doc::BoardTimer;
 use serde_json::json;
 
 use crate::board_tests::board;
-use crate::collab_live_tests::Room;
 use crate::timer_music::{Cue, MusicPlayer, TimerMusic, Track, running_left};
 use crate::{Prefs, Session};
 
@@ -54,27 +53,21 @@ fn music_stops_when_the_timer_runs_out_or_on_a_design_file() {
 }
 
 #[test]
-fn every_client_follows_the_shared_timer_with_its_own_settings() {
+fn the_music_follows_the_timer_with_its_own_settings() {
     let mut s = board();
     s.execute("board.timer", &json!({"action": "start", "minutes": 5})).unwrap();
-    let mut room = Room::new(s.doc().unwrap().clone(), 2, 11);
-    // Each person's own choice: one hears Focus, the other muted it.
     let loud = TimerMusic { track: Track::Focus, ..TimerMusic::default() };
     let muted = TimerMusic { muted: true, ..TimerMusic::default() };
     let (mut a, mut b) = (MusicPlayer::default(), MusicPlayer::default());
-    assert!(matches!(a.step(running(room.s(0)), &loud), Some(Cue::Play { track: Track::Focus, .. })));
-    assert_eq!(b.step(running(room.s(1)), &muted), None);
-    // A pause on one client silences the other once the timer reaches it.
-    room.s(1).execute("board.timer", &json!({"action": "pause"})).unwrap();
-    room.settle();
-    assert_eq!(a.step(running(room.s(0)), &loud), Some(Cue::Stop));
-    room.s(0).execute("board.timer", &json!({"action": "resume"})).unwrap();
-    room.settle();
-    assert!(matches!(a.step(running(room.s(0)), &loud), Some(Cue::Play { .. })));
-    assert!(matches!(b.step(running(room.s(1)), &TimerMusic::default()), Some(Cue::Play { .. })), "unmuted, it plays");
-    room.s(1).execute("board.timer", &json!({"action": "stop"})).unwrap();
-    room.settle();
-    assert_eq!(a.step(running(room.s(0)), &loud), Some(Cue::Stop));
+    assert!(matches!(a.step(running(&s), &loud), Some(Cue::Play { track: Track::Focus, .. })));
+    assert_eq!(b.step(running(&s), &muted), None);
+    s.execute("board.timer", &json!({"action": "pause"})).unwrap();
+    assert_eq!(a.step(running(&s), &loud), Some(Cue::Stop));
+    s.execute("board.timer", &json!({"action": "resume"})).unwrap();
+    assert!(matches!(a.step(running(&s), &loud), Some(Cue::Play { .. })));
+    assert!(matches!(b.step(running(&s), &TimerMusic::default()), Some(Cue::Play { .. })), "unmuted, it plays");
+    s.execute("board.timer", &json!({"action": "stop"})).unwrap();
+    assert_eq!(a.step(running(&s), &loud), Some(Cue::Stop));
 }
 
 #[test]

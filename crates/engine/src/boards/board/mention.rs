@@ -179,7 +179,7 @@ pub fn count_board_read() {
     BOARD_READS.with(|n| n.set(n.get() + 1));
 }
 
-/// The names to mention, and yours: the people of the live session, everyone in the comments and
+/// The names to mention, and yours: everyone in the comments and
 /// every name already mentioned in comments or board text, once each in any case.
 pub fn mention_people(s: &Session) -> Result<(Vec<String>, String)> {
     count_board_read();
@@ -193,10 +193,9 @@ pub fn mention_people(s: &Session) -> Result<(Vec<String>, String)> {
 pub fn mention_people_with<'a>(s: &Session, board: impl IntoIterator<Item = &'a str>) -> Result<(Vec<String>, String)> {
     let you = acting_name(s);
     let comments = people_and_mentioned(s.doc()?, &you);
-    let live = s.live().peers.values().map(|p| p.name.as_str());
     let board = board.into_iter().map(|n| -> &str { n });
     // Only names `board.mention` takes: a comment author's name may be longer or hold control chars.
-    let people = names_once(live.chain(comments.iter().map(String::as_str)).chain(board).filter(|n| mentionable_name(n.trim())));
+    let people = names_once(comments.iter().map(String::as_str).chain(board).filter(|n| mentionable_name(n.trim())));
     Ok((people, you))
 }
 

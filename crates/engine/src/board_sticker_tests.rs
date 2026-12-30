@@ -1,6 +1,6 @@
 //! Stickers on boards: `board.sticker` and the Stamp tool with a sticker picked place one at the
 //! point, larger than a stamp, stuck to the object there; it follows that object, is resized and
-//! turned with its picture, saves, syncs in live sessions, is one undo step, and refuses bad input.
+//! turned with its picture, saves, is one undo step, and refuses bad input.
 
 use figcraft_doc::{BoardItem, NodeId, STAMP_SIZE, Sticker};
 use figcraft_geom::Point;
@@ -8,7 +8,6 @@ use serde_json::json;
 
 use crate::Session;
 use crate::board_tests::{board, id, node};
-use crate::collab_live_tests::Room;
 use crate::tools::{PointerEvent, PointerKind, ToolId};
 
 /// What sticker `k` sits on.
@@ -150,23 +149,6 @@ fn a_sticker_survives_saving_and_reloading() {
     let (back, was) = (doc.node(k).unwrap(), node(&s, k));
     assert_eq!((&back.board, back.transform, back.children.len()), (&was.board, was.transform, was.children.len()));
     assert!(matches!(back.board, Some(BoardItem::Sticker { sticker: Some(Sticker::Idea), on: Some(o), .. }) if o == a));
-}
-
-#[test]
-fn stickers_sync_in_live_sessions() {
-    let mut s = board();
-    let a = id(&s.execute("board.sticky", &json!({"x": 0, "y": 0})).unwrap(), "id");
-    let mut room = Room::new(s.doc().unwrap().clone(), 2, 11);
-    let k = id(&room.s(1).execute("board.sticker", &json!({"name": "smile", "x": 50, "y": 50})).unwrap(), "id");
-    room.settle();
-    room.check();
-    // The other person moves the sticky: everyone sees the sticker go with it.
-    room.s(0).execute("transform.move", &json!({"ids": [a], "dx": 0, "dy": 300})).unwrap();
-    room.settle();
-    room.check();
-    let doc = room.server.document();
-    assert!(matches!(doc.node(k).unwrap().board, Some(BoardItem::Sticker { sticker: Some(Sticker::Smile), on: Some(o), .. }) if o == a));
-    assert_eq!(doc.world_bounds(k).unwrap().center(), Point::new(50.0, 350.0));
 }
 
 #[test]

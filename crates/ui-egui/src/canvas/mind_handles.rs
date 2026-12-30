@@ -34,8 +34,7 @@ type Handle = (&'static str, &'static str);
 
 /// The mind map node the handles are for, its box on the page and its handles.
 fn target(app: &FigApp) -> Option<(NodeId, figcraft_geom::Rect, Vec<Handle>)> {
-    let editable = app.session.active_read_only().is_none();
-    if app.session.tool.busy() || !editable || app.session.tool.tool != ToolId::Move || !app.session.doc().is_ok_and(is_board) {
+    if app.session.tool.busy() || app.session.tool.tool != ToolId::Move || !app.session.doc().is_ok_and(is_board) {
         return None;
     }
     let ds = app.session.ds().ok()?;
@@ -134,8 +133,7 @@ pub(crate) fn fold_id(node: NodeId) -> Id {
 /// under it, and every folded node of the page in sight (its count shows whether it is selected or
 /// not). Only with the Move tool, on a board that can be edited, and not during a drag.
 fn fold_targets(app: &FigApp) -> Vec<(NodeId, MindFold)> {
-    let editable = app.session.active_read_only().is_none();
-    if app.session.tool.busy() || !editable || app.session.tool.tool != ToolId::Move || !app.session.doc().is_ok_and(is_board) {
+    if app.session.tool.busy() || app.session.tool.tool != ToolId::Move || !app.session.doc().is_ok_and(is_board) {
         return Vec::new();
     }
     let (Ok(ds), Ok(page)) = (app.session.ds(), app.session.page()) else { return Vec::new() };

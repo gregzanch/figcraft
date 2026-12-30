@@ -1,5 +1,5 @@
-//! The control channel's UI-thread side. The app crate accepts JSON lines on a localhost socket
-//! and queues [`ControlRequest`]s. [`background`] runs the phase-safe part from every logic
+//! Requests that drive the window: the browser build's `window.figcraft` and the tests queue
+//! [`ControlRequest`]s (no socket carries them). [`background`] runs the phase-safe part from every logic
 //! callback; [`drain`] admits and answers the UI-only work inside a real frame so replies reflect
 //! the drawn UI. Methods:
 //!
@@ -72,13 +72,7 @@ pub enum RequestState {
 #[derive(Clone, Default)]
 pub struct RequestGate {
     state: Arc<Mutex<RequestState>>,
-    /// Whether the in-app agent's call this request belongs to is still wanted: an open request
-    /// is cancelled once it says no (Stop, the turn's end), checked wherever the gate is read.
-    wanted: Option<Wanted>,
 }
-
-/// Whether a request's caller still wants it (`craft_agent::Wanted`).
-pub type Wanted = Arc<dyn Fn() -> bool + Send + Sync>;
 
 impl RequestGate {
     /// Create a request gate in its default `Open` state.
@@ -86,18 +80,9 @@ impl RequestGate {
         Self::default()
     }
 
-    /// An open gate that cancels itself once `wanted` says no.
-    pub fn while_wanted(wanted: Option<Wanted>) -> Self {
-        Self { wanted, ..Self::default() }
-    }
-
-    /// The state under its lock, an open request cancelled first when it is no longer wanted.
+    /// The state under its lock.
     fn lock(&self) -> std::sync::MutexGuard<'_, RequestState> {
-        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if *state == RequestState::Open && self.wanted.as_ref().is_some_and(|w| !w()) {
-            *state = RequestState::Cancelled;
-        }
-        state
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Return a copy of the gate's current request state.
@@ -561,26 +546,8 @@ fn request_paint(app: &FigApp, ctx: &Context) {
 /// Work a logic-only callback can do safely: expire deadlines, admit or park screenshot requests,
 /// and answer state-only control requests for hidden windows. Input/geometry are never read here.
 pub fn background(app: &mut FigApp, ctx: &Context) {
-    // The in-app agent's tool calls join the control queue, so routing and screenshots apply
-    // exactly as they do for an attached MCP client. They run confined to the app's automation
-    // roots, or to the agent folders when it has none, as an outside agent's do (#3866).
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        crate::control_async::poll(app, ctx);
-        // The mode of the window the turn works in, not of the main window.
-        let turn_window = app.chat.turn_window().unwrap_or(app.windows.focused);
-        let developer_mode = crate::windows::as_window(app, turn_window, |app| crate::chat::developer_mode(app)).unwrap_or(false);
-        // Made only when a call is waiting, so a window whose agent is idle creates no folder.
-        let roots = || match &app.automation_roots {
-            Some(own) => Some(own.clone()),
-            None => {
-                let default = app.agents.as_ref().map_or_else(crate::agents::app_default_folder, |a| a.default_folder().map(Into::into));
-                Some(app.in_app_folders.roots(&app.session.prefs.agents, default.as_deref(), &app.session.prefs.agent_servers))
-            }
-        };
-        let calls = app.chat.take_bridge_calls(roots, developer_mode);
-        app.control_queue.extend(calls);
-    }
+    crate::control_async::poll(app, ctx);
     let now = app.clock.now();
     expire(app, ctx, now);
     for r in std::mem::take(&mut app.control_queue) {
@@ -638,12 +605,7 @@ pub fn background(app: &mut FigApp, ctx: &Context) {
             // A save is written on a worker here too, as in a frame: a large file must not hold up
             // the logic pass of a window that isn't drawing (#3926). The worker answers it.
             #[cfg(not(target_arch = "wasm32"))]
-            let r = {
-                if let Err(e) = crate::chat::refuse_in_developer_mode(app, &r.method, &r.params) {
-                    return Some(Err(e));
-                }
-                crate::control_async::try_dispatch_save(app, ctx, r)?
-            };
+            let r = crate::control_async::try_dispatch_save(app, ctx, r)?;
             let mut res = Err("internal error".to_string());
             // Every control-channel gesture is fenced from the user's system clipboard.
             let before = app.control_synthetic;
@@ -682,8 +644,6 @@ pub fn background(app: &mut FigApp, ctx: &Context) {
     if !waiting.is_empty() {
         crate::repaint_in(ctx, NOT_DRAWING_AFTER);
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    app.chat.pump();
     request_paint(app, ctx);
 }
 
@@ -719,9 +679,6 @@ pub fn drain(app: &mut FigApp, ctx: &Context) {
     // not when its discarded sizing pass runs. Passes after the first (`current_pass_index > 0`)
     // belong to such a frame and never add another count.
     settle_and_issue(app, ctx, viewport, now, epoch, spec);
-    // Answers for the agent's tool calls arrived in this pass: hand them to its thread.
-    #[cfg(not(target_arch = "wasm32"))]
-    app.chat.pump();
     request_paint(app, ctx);
 }
 
@@ -882,14 +839,6 @@ fn route_queued(app: &mut FigApp, ctx: &Context, viewport: egui::ViewportId, now
         // file switch can't send the batch's keys or pointer into another document (#1503).
         ctx.request_repaint();
         app.control_queue.push(r);
-        return;
-    }
-    // An in-app agent call checks this window's mode before any path can start its work (a save
-    // or a video export runs on a worker without reaching `handle`).
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Err(e) = crate::chat::refuse_in_developer_mode(app, &r.method, &r.params) {
-        let _ = r.reply.send(ControlReply { id: r.id, result: Err(e) });
-        ctx.request_repaint();
         return;
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -1339,8 +1288,6 @@ fn ui_set_view(app: &mut FigApp, ctx: &Context, p: &Value) -> Result<(), String>
             "assets" => crate::LeftTab::Assets,
             "plugins" => crate::LeftTab::Plugins,
             #[cfg(not(target_arch = "wasm32"))]
-            "agent" => crate::LeftTab::Agent,
-            #[cfg(not(target_arch = "wasm32"))]
             "icons" => crate::LeftTab::Icons,
             "shapes" => crate::LeftTab::Shapes,
             _ => crate::LeftTab::File,
@@ -1399,16 +1346,6 @@ fn ui_set_view(app: &mut FigApp, ctx: &Context, p: &Value) -> Result<(), String>
 fn ui_set_plugins(app: &mut FigApp, ctx: &Context, p: &Value) -> Result<(), String> {
     if let Some(h) = p.get("pluginsWindow").and_then(Value::as_bool) {
         app.ui.plugins_window = h;
-    }
-    // The Plugins window's tab ("installed", "browse"), and the plugin of the listed
-    // directory whose install asks for confirmation (null: none).
-    if let Some(tab) = p.get("pluginsTab").and_then(Value::as_str) {
-        app.ui.plugins_manage.tab = if tab == "browse" { crate::plugins_ui::PluginsTab::Browse } else { crate::plugins_ui::PluginsTab::Installed };
-    }
-    match p.get("pluginConfirm") {
-        Some(Value::String(id)) => app.ui.plugins_manage.confirm = Some(id.clone()),
-        Some(Value::Null) => app.ui.plugins_manage.confirm = None,
-        _ => {}
     }
     // A plugin command's parameters form: {id, command?}; null closes it.
     match p.get("pluginForm") {
@@ -1532,7 +1469,6 @@ fn ui_set_panels(app: &mut FigApp, ctx: &Context, p: &Value) -> Result<(), Strin
     }
     // The notifications list: true opens it, false closes it (marking them read), "clear" empties it.
     match p.get("notices") {
-        Some(Value::Bool(true)) if app.ui.view_only.is_some() => return Err("a view-only window has no notifications list".into()),
         Some(Value::Bool(open)) => app.ui.notices.set_open(*open),
         Some(Value::String(s)) if s == "clear" => app.ui.notices.clear(),
         Some(v) => return Err(format!("`notices` takes true, false or \"clear\", not {v}")),
@@ -1746,26 +1682,6 @@ fn host_save(app: &FigApp, cmd: &str, params: &Value, p: &Value) -> Option<Strin
 
 /// Handle one control method (also used by tests and the headless snapshot tool).
 pub fn handle(app: &mut FigApp, ctx: &Context, method: &str, p: &Value) -> Result<Value, String> {
-    // The in-app agent's calls on the file its turn works in count their undo steps, so the
-    // panel can tell its steps from the person's (Undo answer takes back only the agent's).
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        // An in-app agent call checks this window's mode here, as it runs, not where it was queued.
-        let unmarked = crate::chat::refuse_in_developer_mode(app, method, p)?;
-        let p = unmarked.as_ref().unwrap_or(p);
-        let ours = app.chat.running && p.get("agent").and_then(Value::as_str) == Some(figcraft_agent::AGENT_NAME);
-        let before = if ours { app.chat.before_agent_call(&app.session) } else { None };
-        let r = handle_method(app, ctx, method, p);
-        if let Some(before) = before {
-            app.chat.after_agent_call(&app.session, before);
-        }
-        r
-    }
-    #[cfg(target_arch = "wasm32")]
-    handle_method(app, ctx, method, p)
-}
-
-fn handle_method(app: &mut FigApp, ctx: &Context, method: &str, p: &Value) -> Result<Value, String> {
     // The window's saves, whichever tab a `document` names.
     #[cfg(not(target_arch = "wasm32"))]
     if method == "save.status" {
@@ -1834,11 +1750,6 @@ fn handle_method(app: &mut FigApp, ctx: &Context, method: &str, p: &Value) -> Re
             // The name of the control with the keyboard (what a screen reader announces).
             if let Some(f) = v.get_mut("focus") {
                 f["control"] = json!(crate::a11y::focused_name(ctx));
-            }
-            // Where the agents link stands: the port agents connect on, or why they can't.
-            #[cfg(not(target_arch = "wasm32"))]
-            if let Some(agents) = &app.agents {
-                v["agentLink"] = json!(agents.status());
             }
             Ok(v)
         }

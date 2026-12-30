@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::crop_image_tests::setup;
 use crate::layers_drag_tests::Ui;
-use crate::live_tests::{flat, has_text, text_center};
+use crate::test_view::{flat, has_text, text_center};
 
 /// The labels the right-click menu on `ids` shows, of `labels`.
 fn menu_shows(u: &mut Ui, ids: Vec<NodeId>, labels: &[&str]) -> Vec<bool> {

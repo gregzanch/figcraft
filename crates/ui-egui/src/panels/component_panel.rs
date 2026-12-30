@@ -105,16 +105,15 @@ fn description_ui(app: &mut FigApp, ui: &mut Ui, id: NodeId, description: &str, 
     ui.add_space(8.0);
 }
 
-/// Opens a component's documentation link in the browser, through the platform's opener. It
-/// comes from the file (or a library), so it opens only when it passes the same check that
-/// setting one does.
-pub(crate) fn open_docs(app: &mut FigApp, url: &str) {
+/// Copies a component's documentation link. It comes from the file (or a library), so it is copied
+/// only when it passes the same check that setting one does.
+pub(crate) fn copy_docs(app: &mut FigApp, url: &str) {
     if let Ok(url) = figcraft_engine::doc_urls::check_docs_url(url) {
-        app.services.open_url(&url);
+        app.copy_link(&url);
     }
 }
 
-/// A component's documentation link as a row that opens it; nothing when it has none.
+/// A component's documentation link as a row that copies it; nothing when it has none.
 pub(crate) fn docs_link(app: &mut FigApp, ui: &mut Ui, url: &str) {
     if url.is_empty() {
         return;
@@ -130,7 +129,7 @@ pub(crate) fn docs_link(app: &mut FigApp, ui: &mut Ui, url: &str) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         if resp.on_hover_text(url).clicked() {
-            open_docs(app, url);
+            copy_docs(app, url);
         }
     });
 }

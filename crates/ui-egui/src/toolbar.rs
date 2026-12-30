@@ -177,7 +177,6 @@ fn remembered(ui: &Ui, key: &str, default: ToolId) -> ToolId {
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
     /// A file you can't edit now (view only, or on its way to a server), and why: moving around only.
-    ViewOnly(&'static str),
     /// Vector edit mode swaps the tools for the edit tools, with the one in use.
     Edit(VTool),
     /// So does the shape builder, for its merge/remove modes.
@@ -188,9 +187,7 @@ pub(crate) enum Kind {
 
 /// The pill the toolbar shows for the app as it is now.
 pub(crate) fn kind(app: &FigApp) -> Kind {
-    if let Some(why) = app.session.active_read_only() {
-        Kind::ViewOnly(why)
-    } else if let Some(tool) = app.session.ds().ok().and_then(|d| d.vector_edit.as_ref()).map(|v| v.tool) {
+    if let Some(tool) = app.session.ds().ok().and_then(|d| d.vector_edit.as_ref()).map(|v| v.tool) {
         Kind::Edit(tool)
     } else if app.session.tool.tool == ToolId::ShapeBuilder {
         Kind::Builder
@@ -203,7 +200,6 @@ pub(crate) fn kind(app: &FigApp) -> Kind {
 /// Whether `drawn` is still the pill for the app as it is now.
 fn current(app: &FigApp, drawn: Kind) -> bool {
     match (drawn, kind(app)) {
-        (Kind::ViewOnly(a), Kind::ViewOnly(b)) => a == b,
         (Kind::Edit(a), Kind::Edit(b)) => a == b,
         (Kind::Builder, Kind::Builder) => true,
         (Kind::Main(a, x), Kind::Main(b, y)) => std::ptr::eq(a, b) && x == y,
@@ -217,7 +213,6 @@ pub(crate) fn show(app: &mut FigApp, ui: &mut Ui, kind: Kind) {
     let canvas = app.canvas.rect;
     app.ui.actions_rect = None;
     match kind {
-        Kind::ViewOnly(why) => view_only_toolbar(app, ui, why),
         Kind::Edit(tool) => edit_toolbar(app, ui, tool),
         Kind::Builder => builder_toolbar(app, ui),
         Kind::Main(groups, board) => main_toolbar(app, ui, canvas, &t, groups, board),
@@ -230,10 +225,6 @@ pub(crate) fn show(app: &mut FigApp, ui: &mut Ui, kind: Kind) {
 /// How wide the pill `kind` asks to be, measured before it draws.
 fn width(kind: Kind, app: &FigApp, ctx: &egui::Context) -> f32 {
     match kind {
-        Kind::ViewOnly(why) => {
-            let (tools, label, _) = view_only_parts(why);
-            view_only_width(tools.len(), badge_text(ctx, label).size().x)
-        }
         Kind::Edit(_) => edit_width(),
         Kind::Builder => builder_width(builder_hint(ctx, app).size().x),
         Kind::Main(groups, board) => main_width(groups, board),
@@ -566,95 +557,15 @@ fn help_button(app: &mut FigApp, ui: &mut Ui, canvas: Rect, covered: Rect, t: &T
     ui.painter().circle_filled(hr.center(), 16.0, t.panel);
     ui.painter().text(hr.center(), Align2::CENTER_CENTER, "?", crate::theme::regular(15.0), t.text);
     crate::right::menu_popup(&hresp).show(|ui| {
-        // The Nightly has no update check: the Launcher keeps it on the version it installed.
-        let checks = !crate::channel::is_nightly();
-        for (l, c) in [
-            (tr("Getting started"), "help.gettingStarted"),
-            (tr("Keyboard shortcuts"), "help.shortcuts"),
-            (tr("Help page"), "help.page"),
-            (tr("Check for updates…"), "help.checkForUpdates"),
-            (tr("About FigCraft"), "help.about"),
-        ] {
-            if c == "help.checkForUpdates" && !checks {
-                continue;
-            }
+        for (l, c) in
+            [(tr("Getting started"), "help.gettingStarted"), (tr("Keyboard shortcuts"), "help.shortcuts"), (tr("About FigCraft"), "help.about")]
+        {
             if crate::right::menu_item(ui, l, crate::shortcuts::shortcut(c).unwrap_or("")) {
                 crate::menus::invoke(app, c);
                 ui.close();
             }
         }
     });
-}
-
-/// The pill shown for a file you can't edit now: Move and Hand (and Comment with a comment link),
-/// and a badge saying why ("View only", "Can comment", or "Publishing…" until the file is on the
-/// server).
-/// A file you can't edit's pill, by `why`: its tools (Move and Hand, and Comment with a comment
-/// link), and its badge's words and mark.
-fn view_only_parts(why: &str) -> (&'static [(ToolId, Icon)], &'static str, Icon) {
-    const MOVING: [(ToolId, Icon); 3] = [(ToolId::Move, Icon::Move), (ToolId::Hand, Icon::Hand), (ToolId::Comment, Icon::Comment)];
-    match why {
-        figcraft_engine::live::PUBLISHING => (&MOVING[..2], tr("Publishing…"), Icon::Eye),
-        figcraft_engine::live::COMMENT_ONLY => (&MOVING[..], tr("Can comment"), Icon::Comment),
-        _ => (&MOVING[..2], tr("View only"), Icon::Eye),
-    }
-}
-
-/// A file you can't edit's badge words, `label`.
-fn badge_text(ctx: &egui::Context, label: &str) -> std::sync::Arc<egui::Galley> {
-    let t = Tokens::get(ctx);
-    ctx.fonts_mut(|f| f.layout_no_wrap(label.to_string(), crate::theme::semibold(11.5), t.text))
-}
-
-/// A file you can't edit's badge, around its words `words` wide.
-fn badge_width(words: f32) -> f32 {
-    12.0 + 14.0 + 6.0 + words + 12.0
-}
-
-/// A file you can't edit's pill: `tools` and the badge around its words `words` wide.
-fn view_only_width(tools: usize, words: f32) -> f32 {
-    PAD * 2.0 + tools as f32 * (TOOL_CELL + GAP) + DIVIDER + GAP + badge_width(words)
-}
-
-fn view_only_toolbar(app: &mut FigApp, ui: &mut Ui, why: &'static str) {
-    let t = Tokens::get(ui.ctx());
-    // The editing tools are off: the tool falls back to moving around.
-    // Still can't: the pill is the frame's, from before the canvas's input.
-    if app.session.active_read_only() == Some(why) && !figcraft_engine::live::tool_left(why, app.session.tool.tool) {
-        app.run("tool.set", json!({"tool": "move"}));
-    }
-    let (tools, label, badge_icon) = view_only_parts(why);
-    let text = badge_text(ui.ctx(), label);
-    let badge_w = badge_width(text.size().x);
-    let width = view_only_width(tools.len(), text.size().x);
-    let rect = pill(ui, &mut app.ui.nav, app.canvas.rect, width, &t);
-    let row = Row::new(app, rect);
-    let cy = rect.center().y;
-    let mut x = rect.min.x + PAD;
-    for &(tool, icon) in tools {
-        let r = row.place(Rect::from_center_size(pos2(x + TOOL_CELL / 2.0, cy), vec2(TOOL_CELL, TOOL_CELL)));
-        let active = app.session.tool.tool == tool;
-        let resp = tool_cell(ui, &t, r, ("tool", tool.id()), icon, active, &format!("{}  {}", tr(tool.label()), pretty_shortcut(tool.shortcut())));
-        if active {
-            a11y::prefer(&mut app.ui.nav, Region::Toolbar, resp.id);
-        }
-        if resp.clicked() {
-            app.run("tool.set", json!({"tool": tool.id()}));
-        }
-        x += TOOL_CELL + GAP;
-    }
-    let badge = Rect::from_min_size(pos2(x + DIVIDER + GAP, cy - 13.0), vec2(badge_w, 26.0));
-    // The badge's mark and words read from its start too: mirrored, the mark at its right end.
-    let mark = row.place(Rect::from_center_size(pos2(badge.min.x + 12.0 + 7.0, cy), vec2(14.0, 14.0)));
-    let words = row.place(Rect::from_min_size(pos2(badge.min.x + 12.0 + 14.0 + 6.0, cy - text.size().y / 2.0), text.size()));
-    let badge = row.place(badge);
-    let resp = ui.interact(badge, ui.scope_id().with("view_only"), Sense::hover()).on_hover_text(why);
-    a11y::status(&resp, label, why);
-    ui.painter().rect_filled(badge, CornerRadius::same(13), t.field);
-    icons::paint(ui.painter(), mark, badge_icon, t.icon_secondary);
-    ui.painter().galley(words.min, text, t.text);
-    // Going back to an instance only moves around, so a file you can't edit offers it too.
-    return_button(app, ui, rect, &t);
 }
 
 /// The vector edit pill's width: the edit tools and Done.

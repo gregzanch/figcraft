@@ -5,8 +5,7 @@
 use serde_json::{Value, json};
 
 use crate::Session;
-use crate::cmd::comment::agent_author;
-use crate::live::initials;
+use crate::cmd::comment::{agent_author, initials};
 
 fn as_agent(s: &mut Session, agent: &str, cmd: &str, p: Value) -> Value {
     s.execute_as(Some(agent), cmd, &p).unwrap_or_else(|e| panic!("{cmd}: {e}"))

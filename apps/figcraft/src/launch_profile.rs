@@ -72,7 +72,7 @@ mod tests {
     #[test]
     fn stable_build_keeps_arguments_and_refuses_nightly_flags() {
         let spec = profile_root::spec_with(|_| None);
-        for argv in [args(&[]), args(&["--control", "8765", "a.figcraft"]), args(&["--", "--launch-profile", "file.figcraft"])] {
+        for argv in [args(&[]), args(&["--automation-read-root", "in", "a.figcraft"]), args(&["--", "--launch-profile", "file.figcraft"])] {
             let launch = parse_startup(BuildFlavor::Stable, &spec, argv.clone(), &StartupOptions::new()).unwrap();
             assert_eq!(launch.profile, Profile::Stable);
             assert_eq!(launch.passthrough_args, argv);

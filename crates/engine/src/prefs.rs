@@ -1,4 +1,4 @@
-use super::{Arc, BTreeMap, Deserialize, Document, NodeId, Serialize, Value, cmd, live, online, plugins};
+use super::{Arc, BTreeMap, Deserialize, Document, NodeId, Serialize, Value, cmd, plugins};
 
 /// The smallest and largest interface size, relative to the system's display scale (1.0 is the
 /// system's own size).
@@ -146,13 +146,6 @@ pub struct Prefs {
     /// kept as recovery copies and open again, still unsaved, at the next start (off: quitting
     /// asks to save them).
     pub keep_unsaved: bool,
-    /// Someone starting a spotlight in a live session takes your view and page along
-    /// (`pref.followSpotlight`, on by default). Off: your view stays and the spotlight's banner
-    /// offers to follow.
-    pub follow_spotlight: bool,
-    /// `figcraft://` invite links open this app (`collab.registerLinks`); `None`: on for installed
-    /// builds, off for development builds.
-    pub invite_links: Option<bool>,
     /// Installed plugins (Plugins menu), in menu order.
     #[serde(serialize_with = "plugins::persisted")]
     pub plugins: Vec<plugins::InstalledPlugin>,
@@ -160,17 +153,6 @@ pub struct Prefs {
     /// plugin.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub plugin_settings: BTreeMap<String, BTreeMap<String, Value>>,
-    /// The plugin directory browsed last (`ws://host:port/`, never with a key).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub plugin_directory: Option<String>,
-    /// The random id this app rates plugins in directories as (`plugin.directory.rate`): one
-    /// rating per plugin from it, a later one replacing the earlier. Made at the first rating.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub plugin_rater: Option<String>,
-    /// The server files are shared through online (Share ▸ Online, join codes; Publish to server
-    /// suggests it too): `wss://host/`, never with a key. [`live::DEFAULT_SERVER`] unless the user
-    /// chose another; empty: online sharing is off (saved as empty, so it stays off).
-    pub publish_server: String,
     /// Recently opened or saved files, newest first (File ▸ Open recent; at most
     /// [`cmd::file::MAX_RECENT`]).
     pub recent_files: Vec<String>,
@@ -193,19 +175,11 @@ pub struct Prefs {
     /// view ([`Session::remember_views`](crate::Session::remember_views)).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub file_views: Vec<crate::FileView>,
-    /// The files you put on a server without its key, with their owner tokens (passwords: see
-    /// [`online`]), most recently opened first, at most [`online::MAX_ONLINE_FILES`].
-    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "online::read")]
-    pub online_files: Vec<online::OnlineFile>,
-    /// Ports a router kept open when the app last quit, with nobody left to tell: the next start
-    /// says so and forgets them ([`Session::live_kept_ports`](crate::Session::live_kept_ports)).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub kept_ports: Vec<crate::live::Kept>,
     /// The Getting started tips on the home screen were closed (Help ▸ Getting started shows them
     /// again).
     pub getting_started_dismissed: bool,
     /// A prototype's Open link — to a website or to the mail app — that the viewer's own click,
-    /// press, drag or key fired opens without first telling them that it leaves the prototype
+    /// press, drag or key fired is copied without first telling them that it leaves the prototype
     /// (the notice's "Don't show this again"; `proto.linkNotice` shows it again). A link a delay
     /// or the pointer passing over a layer fired still shows the notice (#1096).
     pub link_notice_skipped: bool,
@@ -255,78 +229,21 @@ pub struct Prefs {
     /// `widget:<plugin>`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub recent_actions: Vec<String>,
-    /// The team libraries you added (`library.add`) or checked (`library.check`), as hashes of
-    /// their links (which carry tokens), newest first, at most
-    /// [`MAX_TEAM_LIBRARIES`](crate::library_server::MAX_TEAM_LIBRARIES): only these are checked
-    /// for updates by themselves. A file naming another one doesn't contact its server (#1097).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub team_libraries: Vec<String>,
     /// The user's own keys, by command id (`pref.shortcut`): each list replaces the command's
     /// default keys on every platform (`[]`: no shortcut). [`crate::keymap::set_custom`] puts them
     /// in force.
     #[serde(skip_serializing_if = "BTreeMap::is_empty", deserialize_with = "crate::keymap::read_custom")]
     pub shortcuts: BTreeMap<String, Vec<String>>,
-    /// What agents in the open window may do (`pref.agents`, the Agents page of Preferences): Allow
-    /// Agent Control, the port they connect on, the folders they open from and save to, and what
-    /// `figcraft-cli mcp` does while FigCraft is closed. `figcraft-cli` reads the same key from the
-    /// saved preferences.
-    #[serde(skip_serializing_if = "is_default_agents", deserialize_with = "read_agents")]
-    pub agents: AgentSettings,
-    /// The collaboration servers agents in the open window may reach (`pref.agents`
-    /// `allowedServers`, the AI agents page of Preferences), as `--automation-allow-server` gives
-    /// them to `figcraft-cli mcp`: `ws://` or `wss://` addresses, never with a key. Empty: agents
-    /// reach no server.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub agent_servers: Vec<String>,
-    /// Without the suite's `AI-MCP` flag, the person lets agents into the open window (`pref.agents`
-    /// `connectAgents`, the Agents page of Preferences; saved as `connectAgents`, the key PhotoCraft
-    /// saves it under). `None` when never set, which is off ([`agents_consent`]): a saved Control
-    /// Port is never consent. With the flag the ArtCraft Launcher's switch decides instead.
-    #[serde(rename = "connectAgents", skip_serializing_if = "Option::is_none", deserialize_with = "read_connect_agents")]
-    pub connect_agents: Option<bool>,
-    /// When the person last changed `connect_agents` (`pref.agents`), in milliseconds since the
-    /// Unix epoch; `None` when never. The desktop app's save keeps the choice already saved unless
-    /// this one is newer, so another app window's older copy never brings back consent the person
-    /// took back elsewhere, however often that window saves.
-    #[serde(rename = "connectAgentsAt", skip_serializing_if = "Option::is_none", deserialize_with = "read_connect_agents_at")]
-    pub connect_agents_at: Option<u64>,
-}
-
-/// Reads `connectAgentsAt`; anything but a whole number of milliseconds reads as never changed.
-fn read_connect_agents_at<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<u64>, D::Error> {
-    Ok(Value::deserialize(d)?.as_u64())
-}
-
-/// Reads `connectAgents`; anything but true or false reads as never set.
-fn read_connect_agents<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<bool>, D::Error> {
-    Ok(Value::deserialize(d)?.as_bool())
+    /// Settings in the saved preferences that this version doesn't have (those of online files,
+    /// servers and agents, which it leaves out, or a newer version's): kept as they were read and
+    /// saved back unchanged, so a version of FigCraft that has them still finds them.
+    #[serde(flatten)]
+    pub other: BTreeMap<String, Value>,
 }
 
 /// Reads `contrast_category`; anything but a known category reads as each layer's own.
 fn read_contrast_category<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<crate::contrast::Category>, D::Error> {
     Ok(serde_json::from_value(Value::deserialize(d)?).ok())
-}
-
-/// The agent settings every Craft app saves (camelCase: `allowAgentControl`, `controlPort`,
-/// `readRoot`, `writeRoot`, `whenAppClosed`).
-pub use craft_control::agents::{AgentSettings, WhenAppClosed};
-
-/// The person's own consent to agents in the open window, which counts only without the suite's
-/// `AI-MCP` flag (`craft_control::agents::agents_allowed`'s `legacy`): on only when the person
-/// saved `connectAgents` as true; never set is off, whatever Control Port is saved. Allow Agent
-/// Control off still refuses agents, in the shared link.
-pub fn agents_consent(connect: Option<bool>) -> bool {
-    connect == Some(true)
-}
-
-fn is_default_agents(a: &AgentSettings) -> bool {
-    *a == AgentSettings::default()
-}
-
-/// Reads the saved agent settings; anything that doesn't read as them reads as the defaults, so a
-/// settings file edited by hand never costs the other preferences.
-fn read_agents<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<AgentSettings, D::Error> {
-    Ok(serde_json::from_value(Value::deserialize(d)?).unwrap_or_default())
 }
 
 /// Recently run actions kept for the Actions palette (newest first).
@@ -363,21 +280,14 @@ impl Default for Prefs {
             auto_save: false,
             start_on_home: false,
             keep_unsaved: false,
-            follow_spotlight: true,
-            invite_links: None,
             plugins: Vec::new(),
             plugin_settings: BTreeMap::new(),
-            plugin_directory: None,
-            plugin_rater: None,
-            publish_server: live::DEFAULT_SERVER.into(),
             recent_files: Vec::new(),
             forgotten_recents: Vec::new(),
             open_files: Vec::new(),
             front_file: None,
             session: Default::default(),
             file_views: Vec::new(),
-            online_files: Vec::new(),
-            kept_ports: Vec::new(),
             getting_started_dismissed: false,
             link_notice_skipped: false,
             home_views: BTreeMap::new(),
@@ -394,12 +304,8 @@ impl Default for Prefs {
             timer_music: Default::default(),
             board_templates: Vec::new(),
             recent_actions: Vec::new(),
-            team_libraries: Vec::new(),
+            other: BTreeMap::new(),
             shortcuts: BTreeMap::new(),
-            agents: AgentSettings::default(),
-            agent_servers: Vec::new(),
-            connect_agents: None,
-            connect_agents_at: None,
         }
     }
 }

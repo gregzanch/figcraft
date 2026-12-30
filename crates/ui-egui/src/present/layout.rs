@@ -202,9 +202,6 @@ pub(super) struct Chrome {
     /// The player may take keys (the pane only while hovered, and never while the editor is
     /// typing: text on the canvas or in a field).
     pub(super) keys: bool,
-    /// The window only presents ([`crate::view_only`]): there is no editor to close to, and
-    /// nothing the player offers changes the file (no device or responsive choice, no comments).
-    pub(super) view_only: bool,
     /// The pane's pop-out button, or the full presenter's "Open in new window": `None` where the
     /// player can't have a window of its own, else whether it is in one now.
     pub(super) pop: Option<bool>,
@@ -215,5 +212,4 @@ pub(super) struct Chrome {
     pub(super) follow: bool,
 }
 
-pub(super) const FULL: Chrome =
-    Chrome { pane: false, bar_h: 40.0, pad: 32.0, round: 0, keys: true, view_only: false, pop: None, covered_right: 0.0, follow: false };
+pub(super) const FULL: Chrome = Chrome { pane: false, bar_h: 40.0, pad: 32.0, round: 0, keys: true, pop: None, covered_right: 0.0, follow: false };

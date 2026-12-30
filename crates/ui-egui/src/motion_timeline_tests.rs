@@ -194,7 +194,7 @@ fn the_animation_bar_shows_when_the_accent_is_the_panels_colour() {
         assert_eq!(t.accent, panel, "{theme}: the accent is the panel's colour");
         let top = 900.0 - crate::motion::timeline::HEIGHT + 47.0;
         let (track_x, cy) = (297.0, top + 8.0 + 12.0);
-        let bars: Vec<_> = crate::live_tests::flat(&out.shapes)
+        let bars: Vec<_> = crate::test_view::flat(&out.shapes)
             .into_iter()
             .filter_map(|s| match s {
                 egui::Shape::Rect(r) if r.rect.min.x > track_x && (r.rect.center().y - cy).abs() < 2.0 && r.rect.height() > 20.0 => Some(r),
@@ -222,7 +222,7 @@ fn a_clip_label_reads_on_its_bar_before_and_after_the_clip_is_selected() {
     let label = |u: &mut Ui| {
         let out = u.frame_output(vec![]);
         let t = Tokens::get(&u.ctx);
-        let shapes = crate::live_tests::flat(&out.shapes);
+        let shapes = crate::test_view::flat(&out.shapes);
         let row_bg = shapes.iter().find_map(|s| match s {
             egui::Shape::Rect(x) if x.rect.width() > 1000.0 && (x.rect.center().y - r.center().y).abs() < 2.0 && x.rect.height() < 30.0 => {
                 Some(x.fill)

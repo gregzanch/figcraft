@@ -2477,7 +2477,7 @@ mod tests {
 
     #[test]
     fn sampling_the_last_swatch_of_a_second_library_keeps_the_gradient_stop_editable() {
-        use crate::live_tests::{flat, text_center};
+        use crate::test_view::{flat, text_center};
 
         let mut s = Session::new();
         s.execute("shape.rectangle", &json!({"width":10,"height":10,"props":{"fill":"#ad3434"}})).unwrap();
