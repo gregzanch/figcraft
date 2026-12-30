@@ -10,7 +10,7 @@ its commit exists, so a later tracking commit fills it in.
 - **Asked for:** 2026-12-30
 - **Version:** 0.21.0, not changed by this work. Removing features breaks what others relied on, so the
   next version made from it should be 0.22.0
-- **Implementing commits:** TO FILL in the tracking commit
+- **Implementing commits:** `24713b195`
 - **Base:** `cb77b11` (upstream `main`)
 
 ### Objectives
